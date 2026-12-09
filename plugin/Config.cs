@@ -1,0 +1,124 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Dalamud.Configuration;
+
+namespace SubGuard;
+
+[Serializable]
+public sealed class SubGuardConfig : IPluginConfiguration
+{
+    public int Version { get; set; } = 1;
+
+    /// <summary>有潜水艇归航时，在游戏内显示常驻弹窗（不点按钮不自动关闭）</summary>
+    public bool EnableInGamePopup { get; set; } = true;
+
+    /// <summary>战斗或副本期间暂时隐藏弹窗，脱战出本后立即恢复显示</summary>
+    public bool HidePopupInCombatOrDuty { get; set; } = true;
+
+    /// <summary>点击“稍后提醒”后的延迟分钟数</summary>
+    public int SnoozeMinutes { get; set; } = 30;
+
+    /// <summary>归航弹窗出现后若长时间未点击任何按钮，自动触发回工房收艇</summary>
+    public bool AutoCollectOnAlertTimeout { get; set; } = true;
+
+    /// <summary>弹窗无人操作多少分钟后自动回去收艇（默认 30 分钟）</summary>
+    public int AlertAutoCollectMinutes { get; set; } = 30;
+
+    /// <summary>检测到 AutoRetainer 时，回工房后自动启动 /ays m e，收完自动 /ays m d</summary>
+    public bool UseAutoRetainer { get; set; } = true;
+
+    /// <summary>在工房自动补购青磷水遇到「是/否」确认框时自动点「是」（修补国服买油确认框卡住）</summary>
+    public bool AutoConfirmFuelPurchase { get; set; } = true;
+
+    /// <summary>到达部队工房后额外执行的命令（可选，例如 SND 宏 /snd run xxx）</summary>
+    public string ExtraArriveCommand { get; set; } = string.Empty;
+
+    /// <summary>检测到冷启动标记文件 (coldstart.flag) 时自动执行收艇</summary>
+    public bool ColdStartAutoRun { get; set; } = true;
+
+    /// <summary>冷启动收艇完成后自动关闭游戏（仅在检测到 coldstart.flag 时生效，不影响平时游玩）</summary>
+    public bool ColdStartShutdownAfterCollect { get; set; } = true;
+
+    /// <summary>冷启动收艇完成后等待多少秒再退出游戏</summary>
+    public int ColdStartShutdownDelaySeconds { get; set; } = 15;
+}
+
+public sealed class SubmarineRecord
+{
+    public int Slot { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public int Rank { get; set; }
+    public uint RegisterTime { get; set; }
+    public uint ReturnTime { get; set; }
+}
+
+public sealed class CharacterSubState
+{
+    public ulong ContentId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string WorldName { get; set; } = string.Empty;
+    public long UpdatedAtUnix { get; set; }
+    public List<SubmarineRecord> Submarines { get; set; } = [];
+}
+
+public sealed class SubStateStore
+{
+    public long UpdatedAtUnix { get; set; }
+    public Dictionary<string, CharacterSubState> Characters { get; set; } = new(StringComparer.Ordinal);
+}
+
+public sealed class ReadySubInfo
+{
+    public required string CharacterKey { get; init; }
+    public required string CharacterName { get; init; }
+    public required string WorldName { get; init; }
+    public required int Slot { get; init; }
+    public required string SubmarineName { get; init; }
+    public required uint ReturnTime { get; init; }
+    public required bool IsCurrentCharacter { get; init; }
+}
+
+public static class SubStatePersistence
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    public static SubStateStore Load(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                var json = File.ReadAllText(path);
+                var data = JsonSerializer.Deserialize<SubStateStore>(json, JsonOptions);
+                if (data != null)
+                {
+                    data.Characters ??= new Dictionary<string, CharacterSubState>(StringComparer.Ordinal);
+                    return data;
+                }
+            }
+        }
+        catch
+        {
+            // Ignore corrupted file and recreate on next save
+        }
+
+        return new SubStateStore();
+    }
+
+    public static void SaveAtomic(string path, SubStateStore store)
+    {
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        store.UpdatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var tmp = path + ".tmp";
+        var json = JsonSerializer.Serialize(store, JsonOptions);
+        File.WriteAllText(tmp, json, new System.Text.UTF8Encoding(false));
+        File.Move(tmp, path, overwrite: true);
+    }
+}

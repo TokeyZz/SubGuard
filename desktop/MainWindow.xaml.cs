@@ -1,0 +1,952 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Forms = System.Windows.Forms;
+using MediaBrush = System.Windows.Media.Brush;
+using MediaColor = System.Windows.Media.Color;
+
+namespace SubGuardManager;
+
+public sealed class SubCardModel : INotifyPropertyChanged
+{
+    private string key = string.Empty;
+    private string character = string.Empty;
+    private string name = string.Empty;
+    private string rank = string.Empty;
+    private string status = string.Empty;
+    private string returnTimeLabel = string.Empty;
+    private MediaBrush dotBrush = new SolidColorBrush(MediaColor.FromRgb(94, 181, 247));
+    private MediaBrush statusBrush = new SolidColorBrush(MediaColor.FromRgb(220, 228, 242));
+    private MediaBrush cardBorderBrush = new SolidColorBrush(MediaColor.FromRgb(37, 45, 63));
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public string Key { get => key; set => key = value; }
+    public string Character { get => character; set => SetField(ref character, value, nameof(Character)); }
+    public string Name { get => name; set => SetField(ref name, value, nameof(Name)); }
+    public string Rank { get => rank; set => SetField(ref rank, value, nameof(Rank)); }
+    public string Status { get => status; set => SetField(ref status, value, nameof(Status)); }
+    public string ReturnTimeLabel { get => returnTimeLabel; set => SetField(ref returnTimeLabel, value, nameof(ReturnTimeLabel)); }
+    public MediaBrush DotBrush { get => dotBrush; set => SetField(ref dotBrush, value, nameof(DotBrush)); }
+    public MediaBrush StatusBrush { get => statusBrush; set => SetField(ref statusBrush, value, nameof(StatusBrush)); }
+    public MediaBrush CardBorderBrush { get => cardBorderBrush; set => SetField(ref cardBorderBrush, value, nameof(CardBorderBrush)); }
+
+    private void SetField<T>(ref T field, T value, string propName)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propName));
+    }
+}
+
+public sealed class DoctorItemViewModel
+{
+    public string Category { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public string Detail { get; init; } = string.Empty;
+    public string BadgeText { get; init; } = string.Empty;
+    public MediaBrush DotBrush { get; init; } = System.Windows.Media.Brushes.Gray;
+    public MediaBrush BorderBrush { get; init; } = System.Windows.Media.Brushes.Gray;
+    public MediaBrush BadgeBgBrush { get; init; } = System.Windows.Media.Brushes.Transparent;
+    public MediaBrush BadgeFgBrush { get; init; } = System.Windows.Media.Brushes.White;
+}
+
+public partial class MainWindow : Window
+{
+    private const int DwmwaUseImmersiveDarkMode = 20;
+    private const int DwmwaWindowCornerPreference = 33;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll")]
+    private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
+
+    private static readonly MediaBrush BrushReadyDot = Freeze(MediaColor.FromRgb(56, 214, 122));
+    private static readonly MediaBrush BrushReadyText = Freeze(MediaColor.FromRgb(95, 232, 148));
+    private static readonly MediaBrush BrushReadyBorder = Freeze(MediaColor.FromRgb(49, 138, 86));
+
+    private static readonly MediaBrush BrushSailingDot = Freeze(MediaColor.FromRgb(94, 181, 247));
+    private static readonly MediaBrush BrushSailingText = Freeze(MediaColor.FromRgb(230, 237, 248));
+    private static readonly MediaBrush BrushDefaultBorder = Freeze(MediaColor.FromRgb(37, 45, 63));
+
+    private static readonly MediaBrush BrushIdleDot = Freeze(MediaColor.FromRgb(120, 132, 155));
+    private static readonly MediaBrush BrushWarnDot = Freeze(MediaColor.FromRgb(245, 185, 66));
+    private static readonly MediaBrush BrushErrDot = Freeze(MediaColor.FromRgb(240, 96, 108));
+    private static readonly MediaBrush BrushWarnBorder = Freeze(MediaColor.FromRgb(115, 86, 36));
+    private static readonly MediaBrush BrushErrBorder = Freeze(MediaColor.FromRgb(125, 48, 58));
+    private static readonly MediaBrush BrushOkBadgeBg = Freeze(MediaColor.FromRgb(26, 56, 40));
+    private static readonly MediaBrush BrushWarnBadgeBg = Freeze(MediaColor.FromRgb(64, 49, 24));
+    private static readonly MediaBrush BrushErrBadgeBg = Freeze(MediaColor.FromRgb(68, 28, 34));
+    private static readonly MediaBrush BrushWarnBadgeFg = Freeze(MediaColor.FromRgb(248, 198, 92));
+    private static readonly MediaBrush BrushErrBadgeFg = Freeze(MediaColor.FromRgb(252, 135, 145));
+
+    private readonly ManagerConfig config;
+    private readonly ObservableCollection<SubCardModel> subCards = [];
+    private readonly ObservableCollection<DoctorItemViewModel> doctorItems = [];
+    private readonly DispatcherTimer tickTimer;
+    private readonly DispatcherTimer savedToastTimer;
+    private readonly DispatcherTimer trimTimer;
+    private AlertPopupWindow? popupWindow;
+    private Forms.NotifyIcon? trayIcon;
+
+    private bool allowRealClose;
+    private bool isInitializingUi = true;
+
+    // 离线弹窗与超时状态机
+    private bool isTestPopup;
+    private string activeSignature = string.Empty;
+    private string dismissedSignature = string.Empty;
+    private string launchedSignature = string.Empty;
+    private long popupShownAtUnix;
+    private long snoozeUntilUnix;
+    private List<SubViewItem> latestSubs = [];
+
+    public MainWindow(bool startMinimized)
+    {
+        InitializeComponent();
+        SubCardsControl.ItemsSource = subCards;
+        DoctorItemsControl.ItemsSource = doctorItems;
+
+        config = ConfigStore.Load();
+        ConfigStore.Save(config);
+        ConfigStore.ApplyStartupRegistry(config.StartWithWindows);
+
+        LoadConfigToUi();
+        isInitializingUi = false;
+
+        InitTrayIcon();
+
+        savedToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.2) };
+        savedToastTimer.Tick += (_, _) =>
+        {
+            savedToastTimer.Stop();
+            SavedToastBadge.Visibility = Visibility.Collapsed;
+        };
+
+        trimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.0) };
+        trimTimer.Tick += (_, _) =>
+        {
+            trimTimer.Stop();
+            if (!IsVisible && popupWindow?.IsVisible != true && !ColdStarter.IsRunning)
+                TrimBackgroundMemory();
+        };
+
+        tickTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(startMinimized ? 10 : 1) };
+        tickTimer.Tick += (_, _) => OnTick();
+        tickTimer.Start();
+
+        AppendLog("SubGuardManager 已启动并开始后台监控。");
+        RefreshSubmarinesAndEvaluate(forceRead: true);
+
+        if (startMinimized)
+        {
+            ShowInTaskbar = false;
+            ScheduleMemoryTrim(2.5);
+        }
+        else
+        {
+            RefreshDoctorAudit();
+        }
+    }
+
+    private AlertPopupWindow EnsurePopupWindow()
+    {
+        if (popupWindow == null)
+        {
+            popupWindow = new AlertPopupWindow();
+            popupWindow.LaunchRequested += OnPopupLaunchRequested;
+            popupWindow.SnoozeRequested += OnPopupSnoozeRequested;
+            popupWindow.DismissRequested += OnPopupDismissRequested;
+        }
+        return popupWindow;
+    }
+
+    private void ScheduleMemoryTrim(double delaySeconds = 1.5)
+    {
+        trimTimer.Stop();
+        trimTimer.Interval = TimeSpan.FromSeconds(delaySeconds);
+        trimTimer.Start();
+    }
+
+    private void TrimBackgroundMemory()
+    {
+        try
+        {
+            doctorItems.Clear();
+            subCards.Clear();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            _ = SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+        }
+        catch { }
+    }
+
+    private void UpdateTickFrequency(long nowUnix, bool hasReadySubs)
+    {
+        var imminentReturn = latestSubs.Any(s => s.ReturnTime > nowUnix && (s.ReturnTime - nowUnix) <= 60);
+        var needFastTick = IsVisible || popupWindow?.IsVisible == true || ColdStarter.IsRunning || hasReadySubs || imminentReturn;
+        var desired = TimeSpan.FromSeconds(needFastTick ? 1 : 10);
+        if (tickTimer.Interval != desired)
+            tickTimer.Interval = desired;
+    }
+
+    private static SolidColorBrush Freeze(MediaColor c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            var dark = 1;
+            _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
+            var round = 2; // DWMWCP_ROUND (Win11 原生圆角)
+            _ = DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref round, sizeof(int));
+        }
+        catch { }
+    }
+
+    public void BringToFront()
+    {
+        trimTimer.Stop();
+        ShowInTaskbar = true;
+        Show();
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+        Topmost = true;
+        Topmost = false;
+        Focus();
+        tickTimer.Interval = TimeSpan.FromSeconds(1);
+        RefreshSubmarinesAndEvaluate(forceRead: true);
+        if (NavDoctor.IsChecked == true)
+            RefreshDoctorAudit();
+    }
+
+    private void LoadConfigToUi()
+    {
+        LauncherPathBox.Text = config.LauncherPath;
+        AccountArgBox.Text = config.AccountArg;
+        TimeoutSecBox.Text = config.ColdStartTimeoutSeconds.ToString();
+
+        EnableDailyCheck.IsChecked = config.EnableDailyColdStart;
+        DailyTimeBox.Text = config.DailyColdStartTime;
+
+        EnablePopupCheck.IsChecked = config.EnableOfflinePopup;
+        EnableSoundCheck.IsChecked = config.EnablePopupSound;
+        AutoLaunchCheck.IsChecked = config.AutoLaunchOnPopupTimeout;
+        AutoLaunchMinBox.Text = config.AutoLaunchTimeoutMinutes.ToString();
+        SnoozeMinBox.Text = config.SnoozeMinutes.ToString();
+
+        ShowTrayCheck.IsChecked = config.ShowTrayIcon;
+        StartWithWindowsCheck.IsChecked = config.StartWithWindows;
+    }
+
+    private bool ReadUiToConfig(out string error)
+    {
+        error = string.Empty;
+        var timeStr = DailyTimeBox.Text.Trim();
+        if (!TimeSpan.TryParseExact(timeStr, [@"hh\:mm", @"h\:mm"], null, out var parsedTime) || parsedTime.Days > 0)
+        {
+            error = "每日定时冷启动时间格式不正确，请使用 24 小时制 HH:mm（例如 08:30）。";
+            return false;
+        }
+        var normalizedTime = $"{parsedTime.Hours:D2}:{parsedTime.Minutes:D2}";
+        DailyTimeBox.Text = normalizedTime;
+
+        if (!int.TryParse(TimeoutSecBox.Text.Trim(), out var timeoutSec) || timeoutSec < 30 || timeoutSec > 900)
+        {
+            error = "冷启动超时秒数请输入 30 ~ 900 之间的整数。";
+            return false;
+        }
+
+        if (!int.TryParse(AutoLaunchMinBox.Text.Trim(), out var autoMin) || autoMin < 1 || autoMin > 720)
+        {
+            error = "超时自动冷启动时间请输入 1 ~ 720 之间的整数。";
+            return false;
+        }
+
+        if (!int.TryParse(SnoozeMinBox.Text.Trim(), out var snoozeMin) || snoozeMin < 1 || snoozeMin > 720)
+        {
+            error = "延后提醒时间请输入 1 ~ 720 之间的整数。";
+            return false;
+        }
+
+        config.LauncherPath = LauncherPathBox.Text.Trim();
+        config.AccountArg = AccountArgBox.Text.Trim();
+        config.ColdStartTimeoutSeconds = timeoutSec;
+
+        if (!string.Equals(config.DailyColdStartTime, normalizedTime, StringComparison.Ordinal))
+            config.LastDailyTriggeredDate = string.Empty;
+
+        config.EnableDailyColdStart = EnableDailyCheck.IsChecked == true;
+        config.DailyColdStartTime = normalizedTime;
+
+        config.EnableOfflinePopup = EnablePopupCheck.IsChecked == true;
+        config.EnablePopupSound = EnableSoundCheck.IsChecked == true;
+        config.AutoLaunchOnPopupTimeout = AutoLaunchCheck.IsChecked == true;
+        config.AutoLaunchTimeoutMinutes = autoMin;
+        config.SnoozeMinutes = snoozeMin;
+
+        config.ShowTrayIcon = ShowTrayCheck.IsChecked == true;
+        config.StartWithWindows = StartWithWindowsCheck.IsChecked == true;
+        return true;
+    }
+
+    private void ShowSavedBadge()
+    {
+        SavedToastBadge.Visibility = Visibility.Visible;
+        savedToastTimer.Stop();
+        savedToastTimer.Start();
+    }
+
+    private void InitTrayIcon()
+    {
+        Icon icon;
+        try
+        {
+            var res = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/app.ico"));
+            if (res != null)
+            {
+                using var stream = res.Stream;
+                icon = new Icon(stream, new System.Drawing.Size(32, 32));
+            }
+            else if (!string.IsNullOrWhiteSpace(Environment.ProcessPath) && File.Exists(Environment.ProcessPath))
+            {
+                icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath) ?? SystemIcons.Application;
+            }
+            else
+            {
+                icon = SystemIcons.Application;
+            }
+        }
+        catch
+        {
+            icon = SystemIcons.Application;
+        }
+
+        var menu = new Forms.ContextMenuStrip();
+        menu.Items.Add("打开主界面", null, (_, _) => Dispatcher.Invoke(BringToFront));
+        menu.Items.Add("立即冷启动收艇", null, (_, _) => Dispatcher.Invoke(() => _ = TriggerColdStartAsync("托盘手动触发")));
+        menu.Items.Add("测试右下角弹窗", null, (_, _) => Dispatcher.Invoke(ShowTestPopup));
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add("隐藏托盘图标（纯后台运行）", null, (_, _) => Dispatcher.Invoke(() =>
+        {
+            config.ShowTrayIcon = false;
+            ShowTrayCheck.IsChecked = false;
+            ConfigStore.Save(config);
+            UpdateTrayVisibility();
+            AppendLog("已隐藏右下角托盘图标；需要调设置时再次双击 SubGuardManager.exe 即可唤出窗口。");
+        }));
+        menu.Items.Add("彻底退出软件", null, (_, _) => Dispatcher.Invoke(ExitApplication));
+
+        trayIcon = new Forms.NotifyIcon
+        {
+            Icon = icon,
+            Text = "SubGuard · FF14 潜水艇管家",
+            ContextMenuStrip = menu,
+            Visible = config.ShowTrayIcon
+        };
+        trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(BringToFront);
+    }
+
+    private void UpdateTrayVisibility()
+    {
+        if (trayIcon != null)
+            trayIcon.Visible = config.ShowTrayIcon;
+    }
+
+    private void OnTick()
+    {
+        RefreshSubmarinesAndEvaluate(forceRead: false);
+        CheckDailyColdStart();
+    }
+
+    private void RefreshSubmarinesAndEvaluate(bool forceRead)
+    {
+        latestSubs = SubDataReader.ReadAllSubmarines(forceReload: forceRead);
+
+        var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var readySubs = latestSubs.Where(s => s.IsReady(nowUnix)).ToList();
+        var gameRunning = SubDataReader.IsGameRunning(strictProcessCheck: readySubs.Count > 0 || IsVisible);
+        UpdateTickFrequency(nowUnix, readySubs.Count > 0);
+
+        // 刷新界面卡片与状态文字（原地更新避免每秒重建闪烁）
+        if (IsVisible)
+        {
+            var sameStructure = subCards.Count == latestSubs.Count;
+            if (sameStructure)
+            {
+                for (var i = 0; i < latestSubs.Count; i++)
+                {
+                    if (subCards[i].Key != $"{latestSubs[i].CharacterKey}:{latestSubs[i].Slot}")
+                    {
+                        sameStructure = false;
+                        break;
+                    }
+                }
+            }
+
+            if (!sameStructure)
+            {
+                subCards.Clear();
+                foreach (var s in latestSubs)
+                {
+                    subCards.Add(new SubCardModel { Key = $"{s.CharacterKey}:{s.Slot}" });
+                }
+            }
+
+            for (var i = 0; i < latestSubs.Count; i++)
+            {
+                var s = latestSubs[i];
+                var card = subCards[i];
+                var ready = s.IsReady(nowUnix);
+                var idle = s.ReturnTime <= 0;
+                card.Character = s.CharacterDisplay;
+                card.Name = s.Name;
+                card.Rank = s.Rank > 0 ? $"Lv.{s.Rank}" : "未同步";
+                card.Status = s.GetStatusText(nowUnix);
+                card.ReturnTimeLabel = idle ? "待派遣" : $"预计 {s.ReturnTimeText}";
+                card.DotBrush = ready ? BrushReadyDot : (idle ? BrushIdleDot : BrushSailingDot);
+                card.StatusBrush = ready ? BrushReadyText : BrushSailingText;
+                card.CardBorderBrush = ready ? BrushReadyBorder : BrushDefaultBorder;
+            }
+
+            EmptySubsCard.Visibility = subCards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            var nextReturn = latestSubs.Where(s => s.ReturnTime > nowUnix).OrderBy(s => s.ReturnTime).FirstOrDefault();
+            if (ColdStarter.IsRunning)
+            {
+                HeroHeadline.Text = "正在自动冷启动收艇...";
+                HeroSubline.Text = "正在自动拉起 XIVLauncherCN 并进入游戏完成收艇";
+                SidebarStatusDot.Fill = BrushWarnDot;
+                SidebarStatusTitle.Text = "冷启动执行中";
+            }
+            else if (readySubs.Count > 0)
+            {
+                HeroHeadline.Text = $"有 {readySubs.Count} 艘潜水艇已归航！";
+                HeroSubline.Text = gameRunning
+                    ? "FF14 正在运行中，已交由游戏内 SubGuard 弹窗接管提醒"
+                    : $"未开游戏状态：点击右侧【立即冷启动收艇】或等待 {config.AutoLaunchTimeoutMinutes} 分钟自动启动";
+                SidebarStatusDot.Fill = BrushWarnDot;
+                SidebarStatusTitle.Text = $"{readySubs.Count} 艘待收取";
+            }
+            else if (gameRunning)
+            {
+                HeroHeadline.Text = "FF14 运行中 · 舰队航行正常";
+                HeroSubline.Text = nextReturn != null
+                    ? $"最近一艘归航：{nextReturn.Name}（{nextReturn.GetStatusText(nowUnix)}，预计 {nextReturn.ReturnTimeText}）"
+                    : "已同步状态，游戏内 SubGuard 正在实时监控";
+                SidebarStatusDot.Fill = BrushSailingDot;
+                SidebarStatusTitle.Text = "游戏运行中";
+            }
+            else
+            {
+                HeroHeadline.Text = subCards.Count > 0 ? "全部潜水艇航行中" : "等待首次同步潜水艇";
+                HeroSubline.Text = nextReturn != null
+                    ? $"最近一艘归航：{nextReturn.Name}（{nextReturn.GetStatusText(nowUnix)}，预计 {nextReturn.ReturnTimeText}）"
+                    : "进入一次游戏内的部队工房即可自动同步 4 艘艇的精确归航时间";
+                SidebarStatusDot.Fill = BrushReadyDot;
+                SidebarStatusTitle.Text = "后台监控中";
+            }
+
+            SidebarStatusSub.Text = config.EnableDailyColdStart
+                ? $"每日 {config.DailyColdStartTime} · {(config.ShowTrayIcon ? "托盘显示" : "托盘隐身")}"
+                : $"仅归航提醒 · {(config.ShowTrayIcon ? "托盘显示" : "托盘隐身")}";
+        }
+
+        if (isTestPopup)
+            return;
+
+        if (gameRunning || ColdStarter.IsRunning)
+        {
+            if (popupWindow?.IsVisible == true)
+                popupWindow.HideSafely();
+            return;
+        }
+
+        if (readySubs.Count == 0)
+        {
+            activeSignature = string.Empty;
+            popupShownAtUnix = 0;
+            if (popupWindow?.IsVisible == true)
+                popupWindow.HideSafely();
+            return;
+        }
+
+        var sig = SubDataReader.BuildReadySignature(readySubs);
+        if (sig != activeSignature)
+        {
+            activeSignature = sig;
+            popupShownAtUnix = 0;
+            if (sig != dismissedSignature)
+                snoozeUntilUnix = 0;
+        }
+
+        if (sig == dismissedSignature || sig == launchedSignature)
+        {
+            if (popupWindow?.IsVisible == true)
+                popupWindow.HideSafely();
+            return;
+        }
+
+        if (snoozeUntilUnix > nowUnix)
+        {
+            if (popupWindow?.IsVisible == true)
+                popupWindow.HideSafely();
+            return;
+        }
+
+        if (popupShownAtUnix == 0)
+        {
+            popupShownAtUnix = nowUnix;
+            if (config.EnableOfflinePopup)
+            {
+                var pop = EnsurePopupWindow();
+                UpdatePopupVisuals(readySubs, nowUnix);
+                pop.ShowWithAnimation();
+                if (config.EnablePopupSound)
+                    SoundHelper.PlayGentleChime();
+                AppendLog($"检测到 {readySubs.Count} 艘潜水艇归航，已显示软件右下角提醒弹窗。");
+            }
+            else
+            {
+                AppendLog($"检测到 {readySubs.Count} 艘潜水艇归航（已关闭桌面弹窗，进入自动冷启动计时）。");
+            }
+            return;
+        }
+
+        if (config.EnableOfflinePopup)
+        {
+            var pop = EnsurePopupWindow();
+            UpdatePopupVisuals(readySubs, nowUnix);
+            if (!pop.IsVisible)
+                pop.ShowWithAnimation();
+        }
+        else if (popupWindow?.IsVisible == true)
+        {
+            popupWindow.HideSafely();
+        }
+
+        if (config.AutoLaunchOnPopupTimeout)
+        {
+            var timeoutSec = Math.Clamp(config.AutoLaunchTimeoutMinutes, 1, 720) * 60L;
+            if (nowUnix - popupShownAtUnix >= timeoutSec)
+            {
+                launchedSignature = sig;
+                popupWindow?.HideSafely();
+                AppendLog($"归航提醒已满 {config.AutoLaunchTimeoutMinutes} 分钟未操作，正在自动冷启动收艇...");
+                _ = TriggerColdStartAsync($"归航超时 {config.AutoLaunchTimeoutMinutes} 分钟自动触发");
+            }
+        }
+    }
+
+    private void UpdatePopupVisuals(List<SubViewItem> readySubs, long nowUnix)
+    {
+        var pop = EnsurePopupWindow();
+        var title = $"有 {readySubs.Count} 艘潜水艇已归航！";
+        var lines = readySubs.Take(6).Select(s => $"• {s.Name} ({s.CharacterDisplay})  ·  已归航 {SubViewItem.FormatDuration(Math.Max(0, nowUnix - s.ReturnTime))}");
+        var body = string.Join("\n", lines);
+        if (readySubs.Count > 6)
+            body += $"\n……另有 {readySubs.Count - 6} 艘已归航";
+
+        var countdown = string.Empty;
+        if (config.AutoLaunchOnPopupTimeout)
+        {
+            var totalSec = Math.Clamp(config.AutoLaunchTimeoutMinutes, 1, 720) * 60L;
+            var left = Math.Max(0L, (popupShownAtUnix + totalSec) - nowUnix);
+            countdown = $"未操作将在 {SubViewItem.FormatDuration(left)} 后自动冷启动收艇";
+        }
+
+        pop.UpdateContent(title, body, countdown, config.SnoozeMinutes);
+    }
+
+    private void CheckDailyColdStart()
+    {
+        if (!config.EnableDailyColdStart || ColdStarter.IsRunning)
+            return;
+
+        if (!TimeSpan.TryParseExact(config.DailyColdStartTime, [@"hh\:mm", @"h\:mm"], null, out var targetTime) || targetTime.Days > 0)
+            return;
+
+        var now = DateTime.Now;
+        var today = now.ToString("yyyy-MM-dd");
+        if (config.LastDailyTriggeredDate == today)
+            return;
+
+        if (now.Hour == targetTime.Hours && now.Minute == targetTime.Minutes)
+        {
+            config.LastDailyTriggeredDate = today;
+            ConfigStore.Save(config);
+            AppendLog($"到达每日定时冷启动时间 ({config.DailyColdStartTime})，开始执行自动冷启动...");
+            _ = TriggerColdStartAsync($"每日 {config.DailyColdStartTime} 定时触发");
+        }
+    }
+
+    private async Task TriggerColdStartAsync(string reason)
+    {
+        AppendLog($"开始冷启动（原因：{reason}）...");
+        var result = await ColdStarter.RunAsync(config, msg => Dispatcher.Invoke(() => AppendLog(msg)));
+        if (!result.Success)
+            AppendLog($"冷启动未完成：{result.Message}");
+    }
+
+    private void ShowTestPopup()
+    {
+        isTestPopup = true;
+        var pop = EnsurePopupWindow();
+        var body = "• 潜水艇-1 (采购@龙巢神殿)  ·  已归航 3分12秒\n• 潜水艇-2 (采购@龙巢神殿)  ·  已归航 3分01秒";
+        var countdown = config.AutoLaunchOnPopupTimeout
+            ? $"[测试预览] 正式归航时 {config.AutoLaunchTimeoutMinutes} 分钟未点将自动冷启动收艇"
+            : "[测试预览] 自动超时冷启动当前已关闭";
+        pop.UpdateContent("有 2 艘潜水艇已归航！（测试）", body, countdown, config.SnoozeMinutes);
+        pop.ShowWithAnimation();
+        if (config.EnablePopupSound)
+            SoundHelper.PlayGentleChime();
+        AppendLog("已弹出右下角软件测试提醒（无视系统通知静音、不抢焦点）。");
+    }
+
+    private void OnPopupLaunchRequested()
+    {
+        if (isTestPopup)
+        {
+            isTestPopup = false;
+            AppendLog("[测试] 已点击【立即冷启动收艇】（测试模式下不会真的启动游戏）。");
+            return;
+        }
+
+        launchedSignature = activeSignature;
+        _ = TriggerColdStartAsync("用户点击右下角弹窗立即收艇");
+    }
+
+    private void OnPopupSnoozeRequested()
+    {
+        if (isTestPopup)
+        {
+            isTestPopup = false;
+            AppendLog($"[测试] 已点击【延后{config.SnoozeMinutes}分钟提醒】。");
+            return;
+        }
+
+        var mins = Math.Clamp(config.SnoozeMinutes, 1, 720);
+        snoozeUntilUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + mins * 60L;
+        popupShownAtUnix = 0;
+        AppendLog($"已延后 {mins} 分钟提醒，到期后若仍未收艇将再次弹出。");
+    }
+
+    private void OnPopupDismissRequested()
+    {
+        if (isTestPopup)
+        {
+            isTestPopup = false;
+            AppendLog("[测试] 已关闭测试弹窗。");
+            return;
+        }
+
+        dismissedSignature = activeSignature;
+        snoozeUntilUnix = 0;
+        popupShownAtUnix = 0;
+        AppendLog("已取消本次归航提醒与自动冷启动（下一批新归航会恢复正常）。");
+    }
+
+    private void AppendLog(string message)
+    {
+        var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
+        if (LogBox.Text.Length > 24000)
+        {
+            var cut = LogBox.Text.IndexOf('\n', LogBox.Text.Length - 12000);
+            if (cut > 0)
+                LogBox.Text = LogBox.Text[(cut + 1)..];
+        }
+        LogBox.AppendText(line + Environment.NewLine);
+        if (IsVisible)
+            LogBox.ScrollToEnd();
+        try
+        {
+            Directory.CreateDirectory(AppPaths.SubGuardConfigDir);
+            File.AppendAllText(AppPaths.LogFilePath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}", Encoding.UTF8);
+        }
+        catch { }
+    }
+
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (PageOverview == null) return;
+        PageOverview.Visibility = NavOverview.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageColdStart.Visibility = NavColdStart.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageAlerts.Visibility = NavAlerts.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageDoctor.Visibility = NavDoctor.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageSystem.Visibility = NavSystem.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageGuide.Visibility = NavGuide.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+
+        PageHeaderTitle.Text = NavOverview.IsChecked == true ? "舰队概览"
+            : NavColdStart.IsChecked == true ? "冷启动与定时"
+            : NavAlerts.IsChecked == true ? "弹窗与自动化"
+            : NavDoctor.IsChecked == true ? "配置体检与修复"
+            : NavSystem.IsChecked == true ? "托盘与日志"
+            : "使用说明";
+
+        if (NavDoctor.IsChecked == true)
+            RefreshDoctorAudit();
+    }
+
+    private void RefreshDoctorAudit()
+    {
+        var report = ConfigDoctor.RunAudit();
+        doctorItems.Clear();
+
+        foreach (var item in report.Items.OrderByDescending(x => (int)x.Severity))
+        {
+            var (dot, border, bg, fg, badge) = item.Severity switch
+            {
+                CheckSeverity.Ok => (BrushReadyDot, BrushDefaultBorder, BrushOkBadgeBg, BrushReadyText, "正常"),
+                CheckSeverity.Warning => (BrushWarnDot, BrushWarnBorder, BrushWarnBadgeBg, BrushWarnBadgeFg, item.CanAutoFix ? "可修复" : "注意"),
+                _ => (BrushErrDot, BrushErrBorder, BrushErrBadgeBg, BrushErrBadgeFg, item.CanAutoFix ? "可一键修复" : "需游戏内配置")
+            };
+
+            doctorItems.Add(new DoctorItemViewModel
+            {
+                Category = item.Category,
+                Title = item.Title,
+                Detail = item.Detail,
+                BadgeText = badge,
+                DotBrush = dot,
+                BorderBrush = border,
+                BadgeBgBrush = bg,
+                BadgeFgBrush = fg
+            });
+        }
+
+        if (report.IssueCount == 0)
+        {
+            DoctorHeadline.Text = $"✓ 全部 {report.OkCount} 项插件与启动器配置健康";
+            DoctorSubline.Text = "AutoRetainer、Lifestream、XIVLauncherCN 与 SubGuard 均已就绪，可直接无人值守自动收艇";
+        }
+        else if (report.AutoFixableCount > 0)
+        {
+            DoctorHeadline.Text = $"发现 {report.IssueCount} 项配置提醒（其中 {report.AutoFixableCount} 项可一键修复）";
+            DoctorSubline.Text = "确认 FF14 已退出后，点击右侧【一键初始化 / 修复】即可自动备份原配置并安全补齐缺失项";
+        }
+        else
+        {
+            DoctorHeadline.Text = $"发现 {report.IssueCount} 项需在游戏内处理的配置提醒";
+            DoctorSubline.Text = "其余自动配置项已全部正常，请按下方橙/红色条目提示在游戏内操作";
+        }
+    }
+
+    private void RescanDoctor_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshDoctorAudit();
+        AppendLog("已重新扫描 AutoRetainer / Lifestream / XIVLauncherCN / SubGuard 插件配置。");
+    }
+
+    private void RepairDoctor_Click(object sender, RoutedEventArgs e)
+    {
+        var res = ConfigDoctor.RunSafeRepair(includeExitLauncherWhenGameExit: true);
+        foreach (var line in res.Logs)
+            AppendLog($"[配置修复] {line}");
+
+        RefreshDoctorAudit();
+
+        if (!res.Success)
+        {
+            System.Windows.MessageBox.Show(this, res.Summary, "无法执行修复", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (res.FixedCount > 0)
+            ShowSavedBadge();
+
+        System.Windows.MessageBox.Show(this, res.Summary, "插件配置修复完成", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void AutoSaveToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (isInitializingUi) return;
+
+        // 拨动开关独立保存，不受其他页面尚未保存的文本框内容影响
+        config.EnableDailyColdStart = EnableDailyCheck.IsChecked == true;
+        config.EnableOfflinePopup = EnablePopupCheck.IsChecked == true;
+        config.EnablePopupSound = EnableSoundCheck.IsChecked == true;
+        config.AutoLaunchOnPopupTimeout = AutoLaunchCheck.IsChecked == true;
+        config.ShowTrayIcon = ShowTrayCheck.IsChecked == true;
+        config.StartWithWindows = StartWithWindowsCheck.IsChecked == true;
+
+        ConfigStore.Save(config);
+        ConfigStore.ApplyStartupRegistry(config.StartWithWindows);
+        UpdateTrayVisibility();
+
+        if (!config.EnableOfflinePopup && !isTestPopup && popupWindow?.IsVisible == true)
+            popupWindow.HideSafely();
+
+        SidebarStatusSub.Text = config.EnableDailyColdStart
+            ? $"每日 {config.DailyColdStartTime} · {(config.ShowTrayIcon ? "托盘显示" : "托盘隐身")}"
+            : $"仅归航提醒 · {(config.ShowTrayIcon ? "托盘显示" : "托盘隐身")}";
+
+        ShowSavedBadge();
+    }
+
+    private void BrowseLauncher_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择 XIVLauncherCN.exe",
+            Filter = "可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*"
+        };
+        if (File.Exists(LauncherPathBox.Text))
+            dlg.InitialDirectory = Path.GetDirectoryName(LauncherPathBox.Text);
+
+        if (dlg.ShowDialog() == true)
+            LauncherPathBox.Text = dlg.FileName;
+    }
+
+    private void SaveConfig_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ReadUiToConfig(out var err))
+        {
+            System.Windows.MessageBox.Show(this, err, "设置校验失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        ConfigStore.Save(config);
+        ConfigStore.ApplyStartupRegistry(config.StartWithWindows);
+        UpdateTrayVisibility();
+        ShowSavedBadge();
+        AppendLog($"设置已保存（每日冷启动：{(config.EnableDailyColdStart ? config.DailyColdStartTime : "关闭")}，托盘：{(config.ShowTrayIcon ? "显示" : "隐藏")}，开机自启：{(config.StartWithWindows ? "开" : "关")}）。");
+    }
+
+    private void RunColdStartNow_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReadUiToConfig(out _))
+            ConfigStore.Save(config);
+        _ = TriggerColdStartAsync("主界面手动点击立即冷启动");
+    }
+
+    private void TestPopup_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReadUiToConfig(out _))
+            ConfigStore.Save(config);
+        ShowTestPopup();
+    }
+
+    private void TestSound_Click(object sender, RoutedEventArgs e)
+    {
+        SoundHelper.PlayGentleChime();
+        AppendLog("已播放软件独立提示音。");
+    }
+
+    private void OpenConfigDir_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(AppPaths.SubGuardConfigDir);
+            Process.Start(new ProcessStartInfo("explorer.exe", AppPaths.SubGuardConfigDir) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private void CopyDalamudRepo_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText(AppLinks.DalamudRepoUrl);
+            ShowSavedBadge();
+            AppendLog($"已复制卫月自定义插件库地址：{AppLinks.DalamudRepoUrl}");
+        }
+        catch { }
+    }
+
+    private void OpenReleases_Click(object sender, RoutedEventArgs e)
+    {
+        OpenExternalUrl(AppLinks.ReleasesLatestUrl);
+    }
+
+    private void OpenRepo_Click(object sender, RoutedEventArgs e)
+    {
+        OpenExternalUrl(AppLinks.GitHubRepoUrl);
+    }
+
+    private static void OpenExternalUrl(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private void MinWindow_Click(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState.Minimized;
+    }
+
+    private void HideToBg_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReadUiToConfig(out _))
+        {
+            ConfigStore.Save(config);
+            UpdateTrayVisibility();
+        }
+        ShowInTaskbar = false;
+        Hide();
+        AppendLog("主窗口已隐藏到后台继续监控（再次双击 exe 或点托盘图标可重新打开）。");
+        ScheduleMemoryTrim(1.5);
+    }
+
+    private void ClearLog_Click(object sender, RoutedEventArgs e)
+    {
+        LogBox.Clear();
+    }
+
+    private void ExitApp_Click(object sender, RoutedEventArgs e)
+    {
+        ExitApplication();
+    }
+
+    private void ExitApplication()
+    {
+        allowRealClose = true;
+        tickTimer.Stop();
+        savedToastTimer.Stop();
+        trimTimer.Stop();
+        popupWindow?.Close();
+        if (trayIcon != null)
+        {
+            trayIcon.Visible = false;
+            trayIcon.Dispose();
+            trayIcon = null;
+        }
+        Close();
+        System.Windows.Application.Current.Shutdown();
+    }
+
+    private void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        if (!allowRealClose)
+        {
+            e.Cancel = true;
+            ShowInTaskbar = false;
+            Hide();
+            AppendLog("主窗口已隐藏到后台继续监控（再次双击 exe 或点托盘图标可重新打开）。");
+            ScheduleMemoryTrim(1.5);
+        }
+    }
+}

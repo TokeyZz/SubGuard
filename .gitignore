@@ -1,0 +1,13 @@
+bin/
+obj/
+dist/
+release/
+*.user
+*.suo
+*.pdb
+*.log
+*.simbak
+*.subguard_bak
+.vs/
+*.lnk
+

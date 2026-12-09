@@ -1,0 +1,16 @@
+{
+  "Author": "TokeyZz",
+  "Name": "SubGuard (潜水艇自动管家)",
+  "Punchline": "归航常驻提醒 + 一键回工房自动收艇 + 青磷水自动确认 + 配套桌面端冷启动",
+  "Description": "实时监控部队潜水艇归航时间，配合桌面端 SubGuardManager.exe 实现全天候无人值守收艇：\n- 游玩时：有艇归航立即弹出常驻提醒窗（不点不消失，副本/战斗/过场自动暂隐），点一下或超时自动调用 Lifestream + AutoRetainer 回工房收艇、修理、重派并交还控制权。\n- 青磷水自动确认：仅在工房自动化期间自动确认补购青磷水弹窗，彻底解决国服买油卡住。\n- 冷启动托管：识别桌面端写入的 coldstart.flag，自动标题界面登录收艇并在完成后自动退出游戏。\n- 实时配置体检：内置 /sg 面板配置健康检查与说明页，并附桌面端 SubGuardManager.exe 下载入口。\n\n命令：/sg（或 /subguard）打开主控面板与使用说明。",
+  "InternalName": "SubGuard",
+  "AssemblyVersion": "1.0.0.0",
+  "ApplicableVersion": "any",
+  "DalamudApiLevel": 15,
+  "RepoUrl": "https://github.com/TokeyZz/SubGuard",
+  "IconUrl": "https://raw.githubusercontent.com/TokeyZz/SubGuard/main/assets/icon.png",
+  "Tags": [ "submarine", "workshop", "utility", "automation" ],
+  "CategoryTags": [ "utility" ],
+  "LoadPriority": 0,
+  "CanUnloadAsync": false
+}

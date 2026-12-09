@@ -1,0 +1,107 @@
+<Window x:Class="SubGuardSetup.SetupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SubGuard · FF14 潜水艇管家 安装程序"
+        Icon="pack://application:,,,/app.ico"
+        Width="520"
+        Height="420"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen"
+        Background="#131720"
+        Foreground="#E8EEF8"
+        FontFamily="Microsoft YaHei UI">
+    <Grid Margin="24,22">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,18">
+            <Border Width="42" Height="42" CornerRadius="11">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#EEAD38" Offset="0" />
+                        <GradientStop Color="#289860" Offset="1" />
+                    </LinearGradientBrush>
+                </Border.Background>
+                <TextBlock Text="⚓" FontSize="22" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                <TextBlock Text="SubGuardManager 安装向导" FontSize="18" FontWeight="Bold" Foreground="#F6F8FC" />
+                <TextBlock Text="FF14 潜水艇离线弹窗 + 定时冷启动 + 插件一键修复（v1.0.0）" FontSize="12" Foreground="#8895AE" Margin="0,2,0,0" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- Install Path Card -->
+        <Border Grid.Row="1" Background="#181D29" BorderBrush="#252D3F" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,12">
+            <StackPanel>
+                <TextBlock Text="安装目录" FontSize="12" Foreground="#A3B0C7" Margin="0,0,0,6" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="InstallDirBox"
+                             Grid.Column="0"
+                             Height="32"
+                             Padding="8,5"
+                             Background="#0F131C"
+                             Foreground="#F2F6FC"
+                             BorderBrush="#2A3346"
+                             VerticalContentAlignment="Center" />
+                    <Button Grid.Column="2"
+                            Content="浏览..."
+                            Width="74"
+                            Height="32"
+                            Background="#212838"
+                            Foreground="#DCE4F2"
+                            BorderBrush="#313C54"
+                            Cursor="Hand"
+                            Click="Browse_Click" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Options Card -->
+        <Border Grid.Row="2" Background="#181D29" BorderBrush="#252D3F" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,14">
+            <StackPanel>
+                <TextBlock Text="安装选项" FontSize="12" Foreground="#A3B0C7" Margin="0,0,0,8" />
+                <CheckBox x:Name="DesktopShortcutCheck" Content="创建桌面快捷方式（FF14 潜水艇管家）" IsChecked="True" Foreground="#DCE4F2" Margin="0,0,0,8" />
+                <CheckBox x:Name="StartMenuCheck" Content="创建开始菜单快捷方式" IsChecked="True" Foreground="#DCE4F2" Margin="0,0,0,8" />
+                <CheckBox x:Name="StartupCheck" Content="开机自动静默后台启动（待机约 2MB 内存）" IsChecked="True" Foreground="#DCE4F2" Margin="0,0,0,8" />
+                <CheckBox x:Name="LaunchAfterCheck" Content="安装完成后立即打开 SubGuardManager" IsChecked="True" Foreground="#DCE4F2" />
+                <TextBlock x:Name="StatusText" Text="" FontSize="11.5" Foreground="#5FE093" Margin="0,12,0,0" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+
+        <!-- Footer Buttons -->
+        <Grid Grid.Row="3">
+            <TextBlock Text="开源仓库：github.com/TokeyZz/SubGuard" FontSize="11.5" Foreground="#6F7D96" VerticalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="取消"
+                        Width="82"
+                        Height="34"
+                        Margin="0,0,8,0"
+                        Background="#212838"
+                        Foreground="#DCE4F2"
+                        BorderBrush="#313C54"
+                        Cursor="Hand"
+                        Click="Cancel_Click" />
+                <Button x:Name="InstallBtn"
+                        Content="立即安装"
+                        Width="112"
+                        Height="34"
+                        Background="#258A4E"
+                        Foreground="#FFFFFF"
+                        FontWeight="SemiBold"
+                        BorderThickness="0"
+                        Cursor="Hand"
+                        Click="Install_Click" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

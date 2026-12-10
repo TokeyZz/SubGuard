@@ -36,7 +36,7 @@
 ```text
 [未开游戏] SubGuardManager.exe（后台 ~2MB 内存）
    ├── 监控 state.json → 归航弹出不抢焦点浮窗 + 独立轻柔风铃音
-   ├── 每日定时 / 弹窗超时未点 → 写入 coldstart.flag → 拉起 XIVLauncherCN 并自动点击「启动游戏」
+   ├── 每日定时 / 弹窗超时未点 → 写入 coldstart.flag → 拉起 XIVLauncherCN（短期登录态失效时自动点「登录」续期）并自动点击「启动游戏」
    └── 兼容启动器自更新「更新日志」弹窗，检测到「更新游戏」自动安全跳过
 
 [游戏运行中] SubGuard 卫月插件（Dalamud API 15）

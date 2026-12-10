@@ -64,6 +64,9 @@ public static class ColdStarter
             var timeoutSec = Math.Clamp(config.ColdStartTimeoutSeconds, 30, 900);
             var deadline = DateTime.UtcNow.AddSeconds(timeoutSec);
             var clickedStart = false;
+            var clickedLogin = false;
+            var loginReadyTicks = 0;
+            var qrHintLogged = false;
             var changelogClickedAt = DateTime.MinValue;
             var walker = TreeWalker.ControlViewWalker;
 
@@ -80,6 +83,10 @@ public static class ColdStarter
                     log("检测到 ffxiv_dx11 已成功启动，冷启动完成！");
                     return new ColdStartResult(true, "已成功拉起 FF14，交由游戏内 SubGuard 自动收艇。");
                 }
+
+                var sawDashboardOrLoggingIn = false;
+                AutomationElement? pendingLoginBtn = null;
+                AutomationElement? pendingLoginWin = null;
 
                 var procs = Process.GetProcessesByName("XIVLauncherCN");
                 foreach (var p in procs)
@@ -99,22 +106,25 @@ public static class ColdStarter
                             // 1. 兼容启动器自更新【更新日志】模态弹窗
                             if (winName == "更新日志" && (DateTime.UtcNow - changelogClickedAt).TotalSeconds >= 5)
                             {
-                                var okBtn = FindButtonByText(win, "确定", walker);
-                                if (okBtn != null && okBtn.Current.IsEnabled &&
-                                    okBtn.TryGetCurrentPattern(InvokePattern.Pattern, out var okPattern))
+                                var okBtn = FindButtonByIdOrText(win, null, "确定", walker);
+                                if (IsInteractable(okBtn) &&
+                                    okBtn!.TryGetCurrentPattern(InvokePattern.Pattern, out var okPattern))
                                 {
                                     ((InvokePattern)okPattern).Invoke();
                                     changelogClickedAt = DateTime.UtcNow;
                                     clickedStart = false;
+                                    clickedLogin = false;
+                                    loginReadyTicks = 0;
                                     WriteColdStartFlag();
                                     log("检测到启动器【更新日志】弹窗，已自动点击【确定】，等待安装更新并重启...");
+                                    sawDashboardOrLoggingIn = true;
                                     continue;
                                 }
                             }
 
                             // 2. 检测到【更新游戏】时安全中止
-                            var updBtn = FindButtonByText(win, "更新游戏", walker);
-                            if (updBtn != null)
+                            var updBtn = FindButtonByIdOrText(win, null, "更新游戏", walker);
+                            if (IsOnScreen(updBtn))
                             {
                                 ClearColdStartFlag();
                                 log("检测到【更新游戏】按钮，说明游戏需要更新，已安全中止冷启动。");
@@ -122,15 +132,35 @@ public static class ColdStarter
                             }
 
                             // 3. 查找并点击【启动游戏】
-                            if (!clickedStart)
+                            var startBtn = FindButtonByIdOrText(win, null, "启动游戏", walker);
+                            if (IsOnScreen(startBtn))
                             {
-                                var startBtn = FindButtonByText(win, "启动游戏", walker);
-                                if (startBtn != null && startBtn.Current.IsEnabled &&
-                                    startBtn.TryGetCurrentPattern(InvokePattern.Pattern, out var startPattern))
+                                sawDashboardOrLoggingIn = true;
+                                if (!clickedStart && IsInteractable(startBtn) &&
+                                    startBtn!.TryGetCurrentPattern(InvokePattern.Pattern, out var startPattern))
                                 {
                                     ((InvokePattern)startPattern).Invoke();
                                     clickedStart = true;
                                     log("已自动点击【启动游戏】按钮，等待 ffxiv_dx11 拉起...");
+                                }
+                                continue;
+                            }
+
+                            // 4. 若启动器正在执行自动登录，等待其完成
+                            if (HasVisibleText(win, "正在登录"))
+                            {
+                                sawDashboardOrLoggingIn = true;
+                                continue;
+                            }
+
+                            // 5. 候选：停留在主登录页（例如短期快速登录 TGT 过期回退到登录页），记录可点击的【登录】按钮
+                            if (!clickedLogin && pendingLoginBtn == null)
+                            {
+                                var loginBtn = FindButtonByIdOrText(win, "LoginButton", "登录", walker);
+                                if (IsInteractable(loginBtn))
+                                {
+                                    pendingLoginBtn = loginBtn;
+                                    pendingLoginWin = win;
                                 }
                             }
                         }
@@ -145,11 +175,50 @@ public static class ColdStarter
                     }
                 }
 
+                // 若连续两次轮询都停留在登录页且非扫码模式，自动点击一次【登录】以触发已保存凭据续期登录
+                if (!sawDashboardOrLoggingIn && !clickedLogin && pendingLoginBtn != null && pendingLoginWin != null)
+                {
+                    try
+                    {
+                        if (IsQrCodeLoginMode(pendingLoginWin))
+                        {
+                            loginReadyTicks = 0;
+                            if (!qrHintLogged)
+                            {
+                                qrHintLogged = true;
+                                log("检测到启动器当前为扫码登录模式，等待手动扫码完成登录...");
+                            }
+                        }
+                        else
+                        {
+                            loginReadyTicks++;
+                            if (loginReadyTicks >= 2 &&
+                                IsInteractable(pendingLoginBtn) &&
+                                pendingLoginBtn.TryGetCurrentPattern(InvokePattern.Pattern, out var loginPattern))
+                            {
+                                ((InvokePattern)loginPattern).Invoke();
+                                clickedLogin = true;
+                                clickedStart = false;
+                                loginReadyTicks = 0;
+                                log("检测到快速登录会话已失效并停留在登录页，已自动点击【登录】使用已保存凭据重新登录...");
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        loginReadyTicks = 0;
+                    }
+                }
+                else
+                {
+                    loginReadyTicks = 0;
+                }
+
                 Thread.Sleep(2000);
             }
 
             ClearColdStartFlag();
-            var timeoutMsg = $"超时（{timeoutSec} 秒）未拉起游戏，可能触发了登录风控或快速登录凭据失效。";
+            var timeoutMsg = $"超时（{timeoutSec} 秒）未拉起游戏，可能触发了登录风控、需要手机确认或长期登录凭据失效。";
             log(timeoutMsg);
             return new ColdStartResult(false, timeoutMsg);
         }
@@ -165,27 +234,165 @@ public static class ColdStarter
         }
     }
 
-    private static AutomationElement? FindButtonByText(AutomationElement window, string label, TreeWalker walker)
+    private static bool IsOnScreen(AutomationElement? el)
     {
+        if (el == null)
+            return false;
+
+        try
+        {
+            if (el.Current.IsOffscreen)
+                return false;
+
+            var rect = el.Current.BoundingRectangle;
+            return !rect.IsEmpty &&
+                   !double.IsInfinity(rect.Width) && !double.IsInfinity(rect.Height) &&
+                   rect.Width > 1 && rect.Height > 1;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsInteractable(AutomationElement? el)
+    {
+        if (!IsOnScreen(el))
+            return false;
+
+        try
+        {
+            return el!.Current.IsEnabled;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool HasVisibleText(AutomationElement window, string text)
+    {
+        try
+        {
+            var cond = new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text),
+                new PropertyCondition(AutomationElement.NameProperty, text));
+            var matches = window.FindAll(TreeScope.Descendants, cond);
+            if (matches == null)
+                return false;
+
+            for (var i = 0; i < matches.Count; i++)
+            {
+                if (IsOnScreen(matches[i]))
+                    return true;
+            }
+        }
+        catch
+        {
+        }
+
+        return false;
+    }
+
+    private static bool IsQrCodeLoginMode(AutomationElement window)
+    {
+        try
+        {
+            var combo = window.FindFirst(
+                TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "LoginTypeSelection"));
+            if (combo != null && IsOnScreen(combo))
+            {
+                if ((combo.Current.Name ?? string.Empty).Contains("扫码", StringComparison.Ordinal))
+                    return true;
+
+                var texts = combo.FindAll(
+                    TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
+                if (texts != null)
+                {
+                    for (var i = 0; i < texts.Count; i++)
+                    {
+                        var t = texts[i];
+                        if (IsOnScreen(t) && (t.Current.Name ?? string.Empty).Contains("扫码", StringComparison.Ordinal))
+                            return true;
+                    }
+                }
+            }
+
+            var userBox = window.FindFirst(
+                TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "LoginUsername"));
+            var fastCheck = window.FindFirst(
+                TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "FastLoginCheckBox"));
+            var wegameCheck = window.FindFirst(
+                TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "ReadWeGameInfoCheckBox"));
+
+            if (IsOnScreen(fastCheck) && !IsOnScreen(userBox) && !IsOnScreen(wegameCheck))
+                return true;
+        }
+        catch
+        {
+        }
+
+        return false;
+    }
+
+    private static AutomationElement? FindButtonByIdOrText(AutomationElement window, string? automationId, string label, TreeWalker walker)
+    {
+        if (!string.IsNullOrWhiteSpace(automationId))
+        {
+            var idCond = new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.AutomationIdProperty, automationId));
+            var idMatches = window.FindAll(TreeScope.Descendants, idCond);
+            if (idMatches != null)
+            {
+                for (var i = 0; i < idMatches.Count; i++)
+                {
+                    if (IsOnScreen(idMatches[i]))
+                        return idMatches[i];
+                }
+            }
+        }
+
         var btnCond = new AndCondition(
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
             new PropertyCondition(AutomationElement.NameProperty, label));
-        var direct = window.FindFirst(TreeScope.Descendants, btnCond);
-        if (direct != null)
-            return direct;
+        var btnMatches = window.FindAll(TreeScope.Descendants, btnCond);
+        if (btnMatches != null)
+        {
+            for (var i = 0; i < btnMatches.Count; i++)
+            {
+                if (IsOnScreen(btnMatches[i]))
+                    return btnMatches[i];
+            }
+        }
 
         var txtCond = new AndCondition(
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text),
             new PropertyCondition(AutomationElement.NameProperty, label));
-        var txt = window.FindFirst(TreeScope.Descendants, txtCond);
-        if (txt == null)
-            return null;
+        var txtMatches = window.FindAll(TreeScope.Descendants, txtCond);
+        if (txtMatches != null)
+        {
+            for (var i = 0; i < txtMatches.Count; i++)
+            {
+                var txt = txtMatches[i];
+                if (!IsOnScreen(txt))
+                    continue;
 
-        var cur = txt;
-        while (cur != null && cur.Current.ControlType != ControlType.Button)
-            cur = walker.GetParent(cur);
+                var cur = txt;
+                while (cur != null && cur.Current.ControlType != ControlType.Button)
+                    cur = walker.GetParent(cur);
 
-        return cur;
+                if (cur != null && IsOnScreen(cur))
+                    return cur;
+            }
+        }
+
+        return null;
     }
 
     private static void WriteColdStartFlag()

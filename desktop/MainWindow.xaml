@@ -310,7 +310,10 @@
                             </Border>
                             <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
                                 <TextBlock Text="SubGuard" FontSize="15.5" FontWeight="Bold" Foreground="#F6F8FC" />
-                                <TextBlock Text="FF14 潜水艇管家" FontSize="11" Foreground="#738099" />
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="FF14 潜水艇管家" FontSize="11" Foreground="#738099" />
+                                    <TextBlock x:Name="SidebarVersionText" Text="v1.1.0.0" FontSize="10.5" Foreground="#53617A" Margin="5,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
                             </StackPanel>
                         </StackPanel>
                     </StackPanel>
@@ -344,7 +347,8 @@
                         <RadioButton x:Name="NavSystem" Style="{StaticResource NavTab}" Checked="Nav_Checked">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="⚙" FontSize="14" Width="22" Foreground="#8C9DB8" />
-                                <TextBlock Text="托盘与日志" />
+                                <TextBlock Text="托盘、更新与日志" />
+                                <Ellipse x:Name="NavUpdateDot" Width="7" Height="7" Fill="#35B86D" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
                             </StackPanel>
                         </RadioButton>
                         <RadioButton x:Name="NavGuide" Style="{StaticResource NavTab}" Checked="Nav_Checked">
@@ -377,6 +381,7 @@
             <Grid Grid.Column="1" Background="#131720">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="42" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
@@ -408,8 +413,40 @@
                     </StackPanel>
                 </Grid>
 
+                <!-- 新版本提醒横幅（发现更新时自动出现） -->
+                <Border x:Name="UpdateBanner"
+                        Grid.Row="1"
+                        Visibility="Collapsed"
+                        Margin="22,2,22,8"
+                        Padding="14,10"
+                        CornerRadius="10"
+                        BorderBrush="#2E6F52"
+                        BorderThickness="1">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#172A24" Offset="0" />
+                            <GradientStop Color="#162133" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock x:Name="UpdateBannerTitle" Text="发现新版本" FontSize="13.5" FontWeight="SemiBold" Foreground="#69E69D" />
+                            <TextBlock x:Name="UpdateBannerSub" Text="点击右侧一键静默更新并自动重启" FontSize="11.5" Foreground="#A7C4BA" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="UpdateBannerInstallBtn" Content="立即更新" Style="{StaticResource PrimaryBtn}" Height="30" Padding="14,0" FontSize="12" Margin="0,0,6,0" Click="InstallUpdate_Click" />
+                            <Button Content="详情" Style="{StaticResource SecondaryBtn}" Height="30" Padding="10,0" FontSize="12" Margin="0,0,6,0" Click="ViewUpdateDetails_Click" />
+                            <Button x:Name="UpdateBannerSkipBtn" Content="忽略" Style="{StaticResource SecondaryBtn}" Height="30" Padding="10,0" FontSize="12" Click="SkipUpdate_Click" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
                 <!-- 分页内容区 -->
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="22,8,22,16">
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="22,8,22,16">
                     <Grid>
                         <!-- PAGE 1: 舰队概览 -->
                         <StackPanel x:Name="PageOverview" Visibility="Visible">
@@ -697,6 +734,62 @@
                                 </StackPanel>
                             </Border>
 
+                            <!-- 软件自动更新设置卡片 -->
+                            <Border Style="{StaticResource SettingCard}">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,14">
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="自动检查桌面端更新" FontSize="14.5" FontWeight="SemiBold" Foreground="#F2F6FC" />
+                                            <TextBlock Text="启动后及每 12 小时静默检查 GitHub Releases 新版本；关闭后不主动联网检查，仅在点击下方按钮时手动检查" FontSize="12" Foreground="#7B88A1" Margin="0,3,0,0" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <CheckBox x:Name="AutoCheckUpdateCheck" HorizontalAlignment="Right" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
+                                    </Grid>
+
+                                    <Border Height="1" Background="#242C3E" Margin="0,0,0,14" />
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                            <TextBlock x:Name="CurrentVersionText" Text="当前版本：v1.1.0.0" FontSize="13.5" FontWeight="SemiBold" Foreground="#EFF4FC" />
+                                            <TextBlock x:Name="UpdateStatusText" Text="尚未检查更新" FontSize="12" Foreground="#8895AE" Margin="0,3,0,0" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button x:Name="CheckUpdateBtn" Content="手动检查更新" Style="{StaticResource SecondaryBtn}" Height="32" FontSize="12" Margin="0,0,8,0" Click="CheckUpdate_Click" />
+                                            <Button x:Name="InstallUpdateBtn" Content="⬇ 一键更新" Style="{StaticResource PrimaryBtn}" Height="32" FontSize="12" Margin="0,0,8,0" Visibility="Collapsed" Click="InstallUpdate_Click" />
+                                            <Button Content="发布页" Style="{StaticResource SecondaryBtn}" Height="32" FontSize="12" Click="OpenReleases_Click" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <ProgressBar x:Name="UpdateProgressBar"
+                                                 Height="6"
+                                                 Minimum="0"
+                                                 Maximum="100"
+                                                 Value="0"
+                                                 Margin="0,12,0,0"
+                                                 Background="#0D1017"
+                                                 Foreground="#35B86D"
+                                                 BorderThickness="0"
+                                                 Visibility="Collapsed" />
+
+                                    <Border x:Name="UpdateNotesBorder"
+                                            Background="#0D1017"
+                                            BorderBrush="#232B3D"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            Padding="12,9"
+                                            Margin="0,12,0,0"
+                                            Visibility="Collapsed">
+                                        <StackPanel>
+                                            <TextBlock x:Name="UpdateNotesHeader" Text="新版本更新说明" FontSize="12" FontWeight="SemiBold" Foreground="#69E69D" Margin="0,0,0,4" />
+                                            <TextBlock x:Name="UpdateNotesText" FontSize="11.5" Foreground="#B9C7DE" LineHeight="19" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
                             <Border Style="{StaticResource SettingCard}">
                                 <StackPanel>
                                     <Grid Margin="0,0,0,10">
@@ -767,7 +860,7 @@
                                                FontSize="12" Foreground="#C5D0E4" LineHeight="20" TextWrapping="Wrap" Margin="0,0,0,12" />
 
                                     <TextBlock Text="2. 日常托管方式" FontSize="13" FontWeight="SemiBold" Foreground="#F5C36A" Margin="0,0,0,4" />
-                                    <TextBlock Text="• 开机后软件自动以极低占用静默常驻后台；无需一直开着主窗口，直接点右上角「✕」或「隐藏到后台」即可。&#10;• 若想彻底隐身无感运行，可在【托盘与日志】关闭「显示右下角系统托盘图标」；之后需要改设置时，随时双击桌面「FF14 潜水艇管家」图标即可唤出主窗口。&#10;• 在【冷启动与定时】可调整每日强制检查时间（如 20:00）；在【弹窗与自动化】可调整超时自动收艇分钟数与延后时长。"
+                                    <TextBlock Text="• 开机后软件自动以极低占用静默常驻后台；无需一直开着主窗口，直接点右上角「✕」或「隐藏到后台」即可。&#10;• 若想彻底隐身无感运行，可在【托盘、更新与日志】关闭「显示右下角系统托盘图标」；之后需要改设置时，随时双击桌面「FF14 潜水艇管家」图标即可唤出主窗口。&#10;• 在【托盘、更新与日志】可自由开关「自动检查桌面端更新」或随时点击「手动检查更新」一键静默升级。&#10;• 在【冷启动与定时】可调整每日强制检查时间（如 20:00）；在【弹窗与自动化】可调整超时自动收艇分钟数与延后时长。"
                                                FontSize="12" Foreground="#C5D0E4" LineHeight="20" TextWrapping="Wrap" Margin="0,0,0,12" />
 
                                     <TextBlock Text="3. 游戏内常用斜杠命令" FontSize="13" FontWeight="SemiBold" Foreground="#F5C36A" Margin="0,0,0,6" />

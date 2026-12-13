@@ -19,6 +19,8 @@ public partial class SetupWindow : Window
     public SetupWindow()
     {
         InitializeComponent();
+        var ver = Assembly.GetExecutingAssembly().GetName().Version;
+        SubtitleText.Text = $"FF14 潜水艇离线弹窗 + 定时冷启动 + 自动更新（v{ver}）";
         InstallDirBox.Text = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "SubGuardManager");

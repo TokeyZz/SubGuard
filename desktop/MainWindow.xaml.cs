@@ -98,11 +98,15 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer tickTimer;
     private readonly DispatcherTimer savedToastTimer;
     private readonly DispatcherTimer trimTimer;
+    private readonly DispatcherTimer updateCheckTimer;
     private AlertPopupWindow? popupWindow;
     private Forms.NotifyIcon? trayIcon;
 
     private bool allowRealClose;
     private bool isInitializingUi = true;
+    private bool isCheckingUpdate;
+    private bool isInstallingUpdate;
+    private UpdateReleaseInfo? availableUpdate;
 
     // 离线弹窗与超时状态机
     private bool isTestPopup;
@@ -124,6 +128,11 @@ public partial class MainWindow : Window
         ConfigStore.ApplyStartupRegistry(config.StartWithWindows);
 
         LoadConfigToUi();
+        SidebarVersionText.Text = UpdateService.CurrentVersionTag;
+        CurrentVersionText.Text = $"当前版本：{UpdateService.CurrentVersionTag}";
+        UpdateStatusText.Text = config.AutoCheckUpdate
+            ? "自动检查已开启，将在后台定期检查 GitHub 新版本"
+            : "自动检查已关闭，可随时点击右侧按钮手动检查";
         isInitializingUi = false;
 
         InitTrayIcon();
@@ -139,15 +148,25 @@ public partial class MainWindow : Window
         trimTimer.Tick += (_, _) =>
         {
             trimTimer.Stop();
-            if (!IsVisible && popupWindow?.IsVisible != true && !ColdStarter.IsRunning)
+            if (!IsVisible && popupWindow?.IsVisible != true && !ColdStarter.IsRunning && !isInstallingUpdate)
                 TrimBackgroundMemory();
         };
+
+        updateCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        updateCheckTimer.Tick += (_, _) =>
+        {
+            if (updateCheckTimer.Interval != TimeSpan.FromHours(12))
+                updateCheckTimer.Interval = TimeSpan.FromHours(12);
+            if (config.AutoCheckUpdate)
+                _ = CheckForUpdateInternalAsync(isManual: false);
+        };
+        updateCheckTimer.Start();
 
         tickTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(startMinimized ? 10 : 1) };
         tickTimer.Tick += (_, _) => OnTick();
         tickTimer.Start();
 
-        AppendLog("SubGuardManager 已启动并开始后台监控。");
+        AppendLog($"SubGuardManager {UpdateService.CurrentVersionTag} 已启动并开始后台监控。");
         RefreshSubmarinesAndEvaluate(forceRead: true);
 
         if (startMinimized)
@@ -258,6 +277,7 @@ public partial class MainWindow : Window
 
         ShowTrayCheck.IsChecked = config.ShowTrayIcon;
         StartWithWindowsCheck.IsChecked = config.StartWithWindows;
+        AutoCheckUpdateCheck.IsChecked = config.AutoCheckUpdate;
     }
 
     private bool ReadUiToConfig(out string error)
@@ -308,6 +328,7 @@ public partial class MainWindow : Window
 
         config.ShowTrayIcon = ShowTrayCheck.IsChecked == true;
         config.StartWithWindows = StartWithWindowsCheck.IsChecked == true;
+        config.AutoCheckUpdate = AutoCheckUpdateCheck.IsChecked == true;
         return true;
     }
 
@@ -347,6 +368,12 @@ public partial class MainWindow : Window
         menu.Items.Add("打开主界面", null, (_, _) => Dispatcher.Invoke(BringToFront));
         menu.Items.Add("立即冷启动收艇", null, (_, _) => Dispatcher.Invoke(() => _ = TriggerColdStartAsync("托盘手动触发")));
         menu.Items.Add("测试右下角弹窗", null, (_, _) => Dispatcher.Invoke(ShowTestPopup));
+        menu.Items.Add("检查桌面端更新", null, (_, _) => Dispatcher.Invoke(() =>
+        {
+            BringToFront();
+            NavSystem.IsChecked = true;
+            _ = CheckForUpdateInternalAsync(isManual: true);
+        }));
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("隐藏托盘图标（纯后台运行）", null, (_, _) => Dispatcher.Invoke(() =>
         {
@@ -701,7 +728,7 @@ public partial class MainWindow : Window
             : NavColdStart.IsChecked == true ? "冷启动与定时"
             : NavAlerts.IsChecked == true ? "弹窗与自动化"
             : NavDoctor.IsChecked == true ? "配置体检与修复"
-            : NavSystem.IsChecked == true ? "托盘与日志"
+            : NavSystem.IsChecked == true ? "托盘、更新与日志"
             : "使用说明";
 
         if (NavDoctor.IsChecked == true)
@@ -789,10 +816,18 @@ public partial class MainWindow : Window
         config.AutoLaunchOnPopupTimeout = AutoLaunchCheck.IsChecked == true;
         config.ShowTrayIcon = ShowTrayCheck.IsChecked == true;
         config.StartWithWindows = StartWithWindowsCheck.IsChecked == true;
+        config.AutoCheckUpdate = AutoCheckUpdateCheck.IsChecked == true;
 
         ConfigStore.Save(config);
         ConfigStore.ApplyStartupRegistry(config.StartWithWindows);
         UpdateTrayVisibility();
+
+        if (!isCheckingUpdate && !isInstallingUpdate && availableUpdate == null)
+        {
+            UpdateStatusText.Text = config.AutoCheckUpdate
+                ? "自动检查已开启，将在后台定期检查 GitHub 新版本"
+                : "自动检查已关闭，可随时点击右侧按钮手动检查";
+        }
 
         if (!config.EnableOfflinePopup && !isTestPopup && popupWindow?.IsVisible == true)
             popupWindow.HideSafely();
@@ -884,6 +919,200 @@ public partial class MainWindow : Window
         OpenExternalUrl(AppLinks.GitHubRepoUrl);
     }
 
+    private void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        _ = CheckForUpdateInternalAsync(isManual: true);
+    }
+
+    private void InstallUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        _ = InstallAvailableUpdateAsync();
+    }
+
+    private void ViewUpdateDetails_Click(object sender, RoutedEventArgs e)
+    {
+        NavSystem.IsChecked = true;
+    }
+
+    private void SkipUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (availableUpdate == null)
+            return;
+
+        config.SkippedUpdateVersion = availableUpdate.TagName;
+        ConfigStore.Save(config);
+        UpdateBanner.Visibility = Visibility.Collapsed;
+        NavUpdateDot.Visibility = Visibility.Collapsed;
+        AppendLog($"[更新] 已忽略版本 {availableUpdate.TagName} 的自动提醒（随时可在「托盘、更新与日志」手动检查并更新）。");
+    }
+
+    private async Task CheckForUpdateInternalAsync(bool isManual)
+    {
+        if (isCheckingUpdate || isInstallingUpdate)
+            return;
+
+        isCheckingUpdate = true;
+        CheckUpdateBtn.IsEnabled = false;
+        UpdateStatusText.Text = "正在连接 GitHub 检查新版本...";
+
+        try
+        {
+            var result = await UpdateService.CheckForUpdateAsync();
+            if (!result.Success)
+            {
+                UpdateStatusText.Text = result.Message;
+                if (isManual)
+                    AppendLog($"[更新] {result.Message}");
+                return;
+            }
+
+            if (result.HasUpdate && result.LatestRelease != null)
+            {
+                var rel = result.LatestRelease;
+                availableUpdate = rel;
+
+                if (isManual && string.Equals(config.SkippedUpdateVersion, rel.TagName, StringComparison.OrdinalIgnoreCase))
+                {
+                    config.SkippedUpdateVersion = string.Empty;
+                    ConfigStore.Save(config);
+                }
+
+                var sizeLabel = rel.AssetSize > 0 ? $" · {rel.AssetSize / 1024.0:F0} KB" : string.Empty;
+                UpdateStatusText.Text = $"✨ 发现新版本 {rel.TagName}{sizeLabel}（当前 {UpdateService.CurrentVersionTag}）";
+                InstallUpdateBtn.Visibility = Visibility.Visible;
+
+                if (!string.IsNullOrWhiteSpace(rel.ReleaseNotes))
+                {
+                    UpdateNotesHeader.Text = $"{rel.TagName} 更新说明";
+                    UpdateNotesText.Text = rel.ReleaseNotes.Length > 800
+                        ? rel.ReleaseNotes[..800] + "\n..."
+                        : rel.ReleaseNotes;
+                    UpdateNotesBorder.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    UpdateNotesBorder.Visibility = Visibility.Collapsed;
+                }
+
+                var isSkipped = !isManual && string.Equals(config.SkippedUpdateVersion, rel.TagName, StringComparison.OrdinalIgnoreCase);
+                if (!isSkipped)
+                {
+                    UpdateBannerTitle.Text = $"✨ 发现新版本 {rel.TagName}";
+                    UpdateBannerSub.Text = $"当前版本 {UpdateService.CurrentVersionTag}{sizeLabel} · 点击右侧即可下载并静默覆盖升级";
+                    UpdateBanner.Visibility = Visibility.Visible;
+                    NavUpdateDot.Visibility = Visibility.Visible;
+                }
+
+                AppendLog($"[更新] 检测到新版本 {rel.TagName}（当前 {UpdateService.CurrentVersionTag}）。");
+            }
+            else
+            {
+                availableUpdate = null;
+                UpdateBanner.Visibility = Visibility.Collapsed;
+                NavUpdateDot.Visibility = Visibility.Collapsed;
+                InstallUpdateBtn.Visibility = Visibility.Collapsed;
+                UpdateNotesBorder.Visibility = Visibility.Collapsed;
+                UpdateStatusText.Text = $"✓ {result.Message}（检查时间：{DateTime.Now:HH:mm:ss}）";
+
+                if (isManual)
+                    AppendLog($"[更新] {result.Message}");
+            }
+        }
+        finally
+        {
+            isCheckingUpdate = false;
+            CheckUpdateBtn.IsEnabled = !isInstallingUpdate;
+            if (!IsVisible && !isInstallingUpdate)
+                ScheduleMemoryTrim(2.0);
+        }
+    }
+
+    private async Task InstallAvailableUpdateAsync()
+    {
+        if (availableUpdate == null || isInstallingUpdate)
+            return;
+
+        if (ColdStarter.IsRunning)
+        {
+            System.Windows.MessageBox.Show(
+                this,
+                "当前正在执行冷启动收艇，请等待本次收艇完成后再执行桌面端更新。",
+                "暂无法更新",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        var release = availableUpdate;
+        isInstallingUpdate = true;
+        CheckUpdateBtn.IsEnabled = false;
+        InstallUpdateBtn.IsEnabled = false;
+        UpdateBannerInstallBtn.IsEnabled = false;
+        UpdateBannerSkipBtn.IsEnabled = false;
+        UpdateProgressBar.Visibility = Visibility.Visible;
+        UpdateProgressBar.IsIndeterminate = true;
+        UpdateStatusText.Text = $"正在下载 {release.TagName} 更新安装包...";
+        UpdateBannerSub.Text = $"正在下载 {release.TagName} 更新安装包...";
+        AppendLog($"[自动更新] 开始下载 {release.TagName}：{release.DownloadUrl}");
+
+        try
+        {
+            var installerPath = await UpdateService.DownloadInstallerAsync(
+                release,
+                (pct, received, total) =>
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (pct >= 0)
+                        {
+                            UpdateProgressBar.IsIndeterminate = false;
+                            UpdateProgressBar.Value = pct;
+                            var msg = $"正在下载 {release.TagName}：{pct:F0}%（{received / 1024.0:F0} / {total / 1024.0:F0} KB）";
+                            UpdateStatusText.Text = msg;
+                            UpdateBannerSub.Text = msg;
+                        }
+                        else
+                        {
+                            UpdateProgressBar.IsIndeterminate = true;
+                            var msg = $"正在下载 {release.TagName}：已下载 {received / 1024.0:F0} KB...";
+                            UpdateStatusText.Text = msg;
+                            UpdateBannerSub.Text = msg;
+                        }
+                    });
+                });
+
+            UpdateProgressBar.IsIndeterminate = false;
+            UpdateProgressBar.Value = 100;
+            UpdateStatusText.Text = $"下载完成，正在启动静默覆盖升级至 {release.TagName}...";
+            UpdateBannerSub.Text = "下载完成，正在平滑升级并自动重启...";
+            AppendLog($"[自动更新] 下载校验通过，正在启动静默升级程序并退出当前版本...");
+
+            UpdateService.LaunchSilentUpgrade(installerPath, relaunchMinimized: !IsVisible);
+            ExitApplication();
+        }
+        catch (Exception ex)
+        {
+            isInstallingUpdate = false;
+            CheckUpdateBtn.IsEnabled = true;
+            InstallUpdateBtn.IsEnabled = true;
+            UpdateBannerInstallBtn.IsEnabled = true;
+            UpdateBannerSkipBtn.IsEnabled = true;
+            UpdateProgressBar.Visibility = Visibility.Collapsed;
+            UpdateStatusText.Text = $"更新下载失败：{ex.Message}";
+            UpdateBannerSub.Text = "自动下载失败，可稍后重试或点「发布页」手动下载";
+            AppendLog($"[自动更新] 下载或启动更新失败：{ex.Message}");
+
+            var choice = System.Windows.MessageBox.Show(
+                this,
+                $"自动下载更新失败：\n{ex.Message}\n\n是否打开 GitHub Releases 页面手动下载？",
+                "自动更新失败",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (choice == MessageBoxResult.Yes)
+                OpenExternalUrl(release.HtmlUrl);
+        }
+    }
+
     private static void OpenExternalUrl(string url)
     {
         try
@@ -927,6 +1156,7 @@ public partial class MainWindow : Window
         tickTimer.Stop();
         savedToastTimer.Stop();
         trimTimer.Stop();
+        updateCheckTimer.Stop();
         popupWindow?.Close();
         if (trayIcon != null)
         {

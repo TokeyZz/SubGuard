@@ -8,6 +8,9 @@
     <Nullable>enable</Nullable>
     <AssemblyName>SubGuardManager-Setup</AssemblyName>
     <RootNamespace>SubGuardSetup</RootNamespace>
+    <Version>1.1.0.0</Version>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+    <FileVersion>1.1.0.0</FileVersion>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>false</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>

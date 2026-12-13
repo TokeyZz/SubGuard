@@ -22,6 +22,8 @@ public sealed class ManagerConfig
 
     public bool ShowTrayIcon { get; set; } = true;
     public bool StartWithWindows { get; set; } = true;
+    public bool AutoCheckUpdate { get; set; } = true;
+    public string SkippedUpdateVersion { get; set; } = string.Empty;
 
     public string LastDailyTriggeredDate { get; set; } = string.Empty;
 
@@ -45,6 +47,7 @@ public static class AppLinks
 {
     public const string GitHubRepoUrl = "https://github.com/TokeyZz/SubGuard";
     public const string ReleasesLatestUrl = "https://github.com/TokeyZz/SubGuard/releases/latest";
+    public const string ReleasesLatestApiUrl = "https://api.github.com/repos/TokeyZz/SubGuard/releases/latest";
     public const string DalamudRepoUrl = "https://raw.githubusercontent.com/TokeyZz/DalamudPlugins/main/repo.json";
 }
 

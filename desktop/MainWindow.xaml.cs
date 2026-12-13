@@ -59,6 +59,35 @@ public sealed class DoctorItemViewModel
     public MediaBrush BadgeFgBrush { get; init; } = System.Windows.Media.Brushes.White;
 }
 
+public sealed class EarningsSubRowVm
+{
+    public string Name { get; init; } = string.Empty;
+    public string SubDetail { get; init; } = string.Empty;
+    public string TotalText { get; init; } = string.Empty;
+    public string AvgText { get; init; } = string.Empty;
+}
+
+public sealed class EarningsItemRowVm
+{
+    public string ItemTitle { get; init; } = string.Empty;
+    public string PriceDetail { get; init; } = string.Empty;
+    public string SourceLabel { get; init; } = string.Empty;
+    public MediaBrush SourceBg { get; init; } = System.Windows.Media.Brushes.Transparent;
+    public MediaBrush SourceFg { get; init; } = System.Windows.Media.Brushes.White;
+    public string TotalText { get; init; } = string.Empty;
+}
+
+public sealed class EarningsVoyageRowVm
+{
+    public string TimeText { get; init; } = string.Empty;
+    public string SubTitle { get; init; } = string.Empty;
+    public string Route { get; init; } = string.Empty;
+    public Visibility RouteVisibility => string.IsNullOrEmpty(Route) ? Visibility.Collapsed : Visibility.Visible;
+    public string ItemsSummary { get; init; } = string.Empty;
+    public string TotalText { get; init; } = string.Empty;
+    public string SplitText { get; init; } = string.Empty;
+}
+
 public partial class MainWindow : Window
 {
     private const int DwmwaUseImmersiveDarkMode = 20;
@@ -87,6 +116,8 @@ public partial class MainWindow : Window
     private static readonly MediaBrush BrushWarnBorder = Freeze(MediaColor.FromRgb(115, 86, 36));
     private static readonly MediaBrush BrushErrBorder = Freeze(MediaColor.FromRgb(125, 48, 58));
     private static readonly MediaBrush BrushOkBadgeBg = Freeze(MediaColor.FromRgb(26, 56, 40));
+    private static readonly MediaBrush BrushMbBadgeBg = Freeze(MediaColor.FromRgb(24, 48, 72));
+    private static readonly MediaBrush BrushMbBadgeFg = Freeze(MediaColor.FromRgb(105, 192, 255));
     private static readonly MediaBrush BrushWarnBadgeBg = Freeze(MediaColor.FromRgb(64, 49, 24));
     private static readonly MediaBrush BrushErrBadgeBg = Freeze(MediaColor.FromRgb(68, 28, 34));
     private static readonly MediaBrush BrushWarnBadgeFg = Freeze(MediaColor.FromRgb(248, 198, 92));
@@ -95,6 +126,9 @@ public partial class MainWindow : Window
     private readonly ManagerConfig config;
     private readonly ObservableCollection<SubCardModel> subCards = [];
     private readonly ObservableCollection<DoctorItemViewModel> doctorItems = [];
+    private readonly ObservableCollection<EarningsSubRowVm> earningsSubRows = [];
+    private readonly ObservableCollection<EarningsItemRowVm> earningsTopItems = [];
+    private readonly ObservableCollection<EarningsVoyageRowVm> earningsVoyages = [];
     private readonly DispatcherTimer tickTimer;
     private readonly DispatcherTimer savedToastTimer;
     private readonly DispatcherTimer trimTimer;
@@ -106,6 +140,7 @@ public partial class MainWindow : Window
     private bool isInitializingUi = true;
     private bool isCheckingUpdate;
     private bool isInstallingUpdate;
+    private bool isRefreshingMarket;
     private UpdateReleaseInfo? availableUpdate;
 
     // 离线弹窗与超时状态机
@@ -122,6 +157,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         SubCardsControl.ItemsSource = subCards;
         DoctorItemsControl.ItemsSource = doctorItems;
+        EarningsSubList.ItemsSource = earningsSubRows;
+        EarningsTopItemsList.ItemsSource = earningsTopItems;
+        EarningsVoyagesList.ItemsSource = earningsVoyages;
 
         config = ConfigStore.Load();
         ConfigStore.Save(config);
@@ -205,6 +243,9 @@ public partial class MainWindow : Window
         {
             doctorItems.Clear();
             subCards.Clear();
+            earningsSubRows.Clear();
+            earningsTopItems.Clear();
+            earningsVoyages.Clear();
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
             GC.WaitForPendingFinalizers();
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
@@ -258,6 +299,8 @@ public partial class MainWindow : Window
         RefreshSubmarinesAndEvaluate(forceRead: true);
         if (NavDoctor.IsChecked == true)
             RefreshDoctorAudit();
+        else if (NavEarnings.IsChecked == true)
+            RefreshEarningsView(forceReload: true);
     }
 
     private void LoadConfigToUi()
@@ -278,6 +321,7 @@ public partial class MainWindow : Window
         ShowTrayCheck.IsChecked = config.ShowTrayIcon;
         StartWithWindowsCheck.IsChecked = config.StartWithWindows;
         AutoCheckUpdateCheck.IsChecked = config.AutoCheckUpdate;
+        UniversalisWorldBox.Text = config.UniversalisWorld;
     }
 
     private bool ReadUiToConfig(out string error)
@@ -329,6 +373,7 @@ public partial class MainWindow : Window
         config.ShowTrayIcon = ShowTrayCheck.IsChecked == true;
         config.StartWithWindows = StartWithWindowsCheck.IsChecked == true;
         config.AutoCheckUpdate = AutoCheckUpdateCheck.IsChecked == true;
+        config.UniversalisWorld = UniversalisWorldBox.Text.Trim();
         return true;
     }
 
@@ -718,6 +763,7 @@ public partial class MainWindow : Window
     {
         if (PageOverview == null) return;
         PageOverview.Visibility = NavOverview.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageEarnings.Visibility = NavEarnings.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageColdStart.Visibility = NavColdStart.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageAlerts.Visibility = NavAlerts.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageDoctor.Visibility = NavDoctor.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -725,6 +771,7 @@ public partial class MainWindow : Window
         PageGuide.Visibility = NavGuide.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
 
         PageHeaderTitle.Text = NavOverview.IsChecked == true ? "舰队概览"
+            : NavEarnings.IsChecked == true ? "收益统计"
             : NavColdStart.IsChecked == true ? "冷启动与定时"
             : NavAlerts.IsChecked == true ? "弹窗与自动化"
             : NavDoctor.IsChecked == true ? "配置体检与修复"
@@ -733,6 +780,158 @@ public partial class MainWindow : Window
 
         if (NavDoctor.IsChecked == true)
             RefreshDoctorAudit();
+        else if (NavEarnings.IsChecked == true)
+            RefreshEarningsView(forceReload: true);
+    }
+
+    private int? GetSelectedEarningsRangeDays()
+    {
+        if (RangeTodayBtn?.IsChecked == true) return 0;
+        if (Range7dBtn?.IsChecked == true) return 7;
+        if (Range30dBtn?.IsChecked == true) return 30;
+        return null;
+    }
+
+    private void RefreshEarningsView(bool forceReload)
+    {
+        var report = LootService.BuildReport(GetSelectedEarningsRangeDays(), forceReload);
+
+        KpiTotalGil.Text = LootService.FormatGil(report.TotalGil);
+        KpiTotalSub.Text = report.VoyageCount > 0
+            ? $"{LootService.FormatWanHint(report.TotalGil)} · {report.VoyageCount} 趟（均 {report.AvgPerVoyageGil:N0}）"
+            : "暂无记录";
+
+        KpiNpcGil.Text = LootService.FormatGil(report.NpcTotalGil);
+        var npcPct = report.TotalGil > 0 ? (double)report.NpcTotalGil / report.TotalGil * 100.0 : 0.0;
+        KpiNpcSub.Text = report.TotalGil > 0
+            ? $"占比 {npcPct:F1}%（沉船首饰等）"
+            : "沉船首饰等固定回收";
+
+        KpiMarketGil.Text = LootService.FormatGil(report.MarketTotalGil);
+        KpiMarketSub.Text = report.UnpricedMarketItems > 0
+            ? $"另有 {report.UnpricedMarketItems} 项待查板子价"
+            : "Universalis 实时市价";
+
+        KpiDailyGil.Text = LootService.FormatGil(report.AvgPerDayGil);
+        KpiDailySub.Text = $"今日 {report.TodayGil:N0} Gil（{report.TodayVoyages} 趟）";
+
+        var hasData = report.VoyageCount > 0;
+        EmptyEarningsCard.Visibility = hasData ? Visibility.Collapsed : Visibility.Visible;
+        EarningsAnalyticsGrid.Visibility = hasData ? Visibility.Visible : Visibility.Collapsed;
+        EarningsVoyagesCard.Visibility = hasData ? Visibility.Visible : Visibility.Collapsed;
+
+        earningsSubRows.Clear();
+        foreach (var s in report.BySubmarine)
+        {
+            earningsSubRows.Add(new EarningsSubRowVm
+            {
+                Name = s.SubmarineName,
+                SubDetail = $"{s.CharacterDisplay} · {s.VoyageCount} 趟",
+                TotalText = LootService.FormatGil(s.TotalGil),
+                AvgText = $"均趟 {s.AvgPerVoyageGil:N0}"
+            });
+        }
+
+        earningsTopItems.Clear();
+        foreach (var item in report.TopItems)
+        {
+            var isMb = item.PriceSource == "MB";
+            earningsTopItems.Add(new EarningsItemRowVm
+            {
+                ItemTitle = item.IsHq ? $"{item.ItemName} (HQ)  ×{item.TotalCount:N0}" : $"{item.ItemName}  ×{item.TotalCount:N0}",
+                PriceDetail = $"单价 {item.UnitPrice:N0} Gil",
+                SourceLabel = isMb ? "板子" : "NPC",
+                SourceBg = isMb ? BrushMbBadgeBg : BrushOkBadgeBg,
+                SourceFg = isMb ? BrushMbBadgeFg : BrushReadyText,
+                TotalText = LootService.FormatGil(item.TotalGil)
+            });
+        }
+
+        earningsVoyages.Clear();
+        var shown = report.FilteredVoyages.Take(40).ToList();
+        EarningsVoyagesHeader.Text = $"最近收艇流水（显示 {shown.Count} / 共 {report.VoyageCount} 趟）";
+        foreach (var v in shown)
+        {
+            var dt = DateTimeOffset.FromUnixTimeSeconds(v.RecordedAtUnix).ToLocalTime().ToString("MM-dd HH:mm");
+            var itemsSummary = string.Join("、", v.Items.Select(i =>
+                $"{i.ItemName}{(i.IsHq ? "(HQ)" : "")}×{i.Count}({(i.PriceSource == "MB" ? "板" : "店")})"));
+            var split = v.MarketTotalGil > 0
+                ? $"NPC {v.NpcTotalGil:N0} · 板子 {v.MarketTotalGil:N0}"
+                : "纯 NPC 卖店";
+
+            earningsVoyages.Add(new EarningsVoyageRowVm
+            {
+                TimeText = dt,
+                SubTitle = v.SubmarineName,
+                Route = v.Route,
+                ItemsSummary = itemsSummary,
+                TotalText = $"+{v.TotalGil:N0} Gil",
+                SplitText = split
+            });
+        }
+    }
+
+    private void EarningsRange_Changed(object sender, RoutedEventArgs e)
+    {
+        if (isInitializingUi || PageEarnings == null) return;
+        RefreshEarningsView(forceReload: false);
+    }
+
+    private void ReloadEarnings_Click(object sender, RoutedEventArgs e)
+    {
+        config.UniversalisWorld = UniversalisWorldBox.Text.Trim();
+        ConfigStore.Save(config);
+        RefreshEarningsView(forceReload: true);
+        ShowSavedBadge();
+    }
+
+    private async void RefreshMarketPrices_Click(object sender, RoutedEventArgs e)
+    {
+        if (isRefreshingMarket) return;
+
+        config.UniversalisWorld = UniversalisWorldBox.Text.Trim();
+        ConfigStore.Save(config);
+
+        isRefreshingMarket = true;
+        RefreshMarketBtn.IsEnabled = false;
+        EarningsPriceStatusText.Text = "正在向 Universalis 查询可交易材料的最新板子价...";
+        EarningsPriceStatusText.Visibility = Visibility.Visible;
+
+        try
+        {
+            var rangeDays = GetSelectedEarningsRangeDays();
+            var queryDays = rangeDays is > 0 ? rangeDays.Value : (rangeDays == 0 ? 1 : 0);
+            var (_, _, msg) = await LootService.RefreshMarketPricesAsync(config.UniversalisWorld, queryDays);
+            EarningsPriceStatusText.Text = msg;
+            AppendLog($"[收益统计] {msg}");
+            RefreshEarningsView(forceReload: true);
+        }
+        catch (Exception ex)
+        {
+            EarningsPriceStatusText.Text = $"查询 Universalis 失败：{ex.Message}";
+            AppendLog($"[收益统计] 查询 Universalis 失败：{ex.Message}");
+        }
+        finally
+        {
+            isRefreshingMarket = false;
+            RefreshMarketBtn.IsEnabled = true;
+        }
+    }
+
+    private void ClearEarnings_Click(object sender, RoutedEventArgs e)
+    {
+        var choice = System.Windows.MessageBox.Show(
+            this,
+            "确定要永久清空全部潜水艇产物与收益历史记录吗？此操作无法撤销。",
+            "确认清空收益记录",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (choice != MessageBoxResult.Yes)
+            return;
+
+        LootService.ClearHistory();
+        RefreshEarningsView(forceReload: true);
+        AppendLog("[收益统计] 已清空全部历史产物与收益记录。");
     }
 
     private void RefreshDoctorAudit()

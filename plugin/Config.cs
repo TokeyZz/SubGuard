@@ -41,6 +41,15 @@ public sealed class SubGuardConfig : IPluginConfiguration
 
     /// <summary>冷启动收艇完成后等待多少秒再退出游戏</summary>
     public int ColdStartShutdownDelaySeconds { get; set; } = 15;
+
+    /// <summary>自动记录每次收艇产物并折算等价金币（写入 loot_history.json）</summary>
+    public bool EnableLootTracking { get; set; } = true;
+
+    /// <summary>对非 NPC 卖店材料自动查询 Universalis 板子价</summary>
+    public bool EnableUniversalisPricing { get; set; } = true;
+
+    /// <summary>Universalis 查价服务器/大区覆盖（留空则自动使用角色所在服务器，如 龙巢神殿；也可填 莫古力 等大区名）</summary>
+    public string UniversalisWorldOverride { get; set; } = string.Empty;
 }
 
 public sealed class SubmarineRecord

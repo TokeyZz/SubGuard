@@ -11,6 +11,8 @@ public sealed class UiWindows
 
     private readonly Plugin plugin;
     public bool MainWindowVisible;
+    private int earningsRangeIndex; // 0=全部, 1=今天, 2=近7天, 3=近30天
+    private bool confirmClearLoot;
 
     public UiWindows(Plugin plugin)
     {
@@ -156,6 +158,12 @@ public sealed class UiWindows
             if (ImGui.BeginTabItem("主控台"))
             {
                 DrawControlTab();
+                ImGui.EndTabItem();
+            }
+
+            if (ImGui.BeginTabItem("收益统计"))
+            {
+                DrawEarningsTab();
                 ImGui.EndTabItem();
             }
 
@@ -334,6 +342,176 @@ public sealed class UiWindows
 
         ImGui.Spacing();
         ImGui.TextDisabled($"同步状态文件：{plugin.StateFilePath}");
+    }
+
+    private void DrawEarningsTab()
+    {
+        var cfgChanged = false;
+        var enableLoot = plugin.Config.EnableLootTracking;
+        if (ImGui.Checkbox("自动记录收艇产物并折算等价金币", ref enableLoot))
+        {
+            plugin.Config.EnableLootTracking = enableLoot;
+            cfgChanged = true;
+        }
+
+        ImGui.SameLine();
+        var enableUni = plugin.Config.EnableUniversalisPricing;
+        if (ImGui.Checkbox("非卖店材料查 Universalis 板子价", ref enableUni))
+        {
+            plugin.Config.EnableUniversalisPricing = enableUni;
+            cfgChanged = true;
+        }
+
+        var worldOverride = plugin.Config.UniversalisWorldOverride;
+        ImGui.SetNextItemWidth(170f);
+        if (ImGui.InputText("Universalis 服务器/大区（留空=角色本服）", ref worldOverride, 64))
+        {
+            plugin.Config.UniversalisWorldOverride = worldOverride;
+            cfgChanged = true;
+        }
+
+        if (cfgChanged)
+            plugin.SaveConfig();
+
+        ImGui.Separator();
+
+        // 时间范围筛选
+        string[] ranges = ["全部", "今天", "近 7 天", "近 30 天"];
+        int?[] rangeDays = [null, 0, 7, 30];
+        for (var i = 0; i < ranges.Length; i++)
+        {
+            if (i > 0) ImGui.SameLine();
+            var active = earningsRangeIndex == i;
+            if (active)
+                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.18f, 0.52f, 0.34f, 1.0f));
+            if (ImGui.Button(ranges[i], new Vector2(68f, 26f)))
+                earningsRangeIndex = i;
+            if (active)
+                ImGui.PopStyleColor();
+        }
+
+        ImGui.SameLine();
+        ImGui.BeginDisabled(plugin.Loot.IsRefreshingPrices);
+        if (ImGui.Button(plugin.Loot.IsRefreshingPrices ? "查价中..." : "刷新板子价", new Vector2(96f, 26f)))
+        {
+            _ = plugin.Loot.RefreshRecentMarketPricesAsync(recentDays: 30);
+        }
+        ImGui.EndDisabled();
+
+        if (!string.IsNullOrEmpty(plugin.Loot.LastPriceStatus))
+        {
+            ImGui.TextDisabled(plugin.Loot.LastPriceStatus);
+        }
+
+        var stats = plugin.Loot.ComputeStats(rangeDays[earningsRangeIndex]);
+
+        ImGui.Spacing();
+        ImGui.TextColored(new Vector4(1.0f, 0.85f, 0.35f, 1.0f),
+            $"等价总收益：{stats.TotalGil:N0} Gil（共 {stats.VoyageCount} 趟 · 均趟 {stats.AvgPerVoyageGil:N0} Gil · 日均 {stats.AvgPerDayGil:N0} Gil）");
+        ImGui.TextColored(new Vector4(0.55f, 0.88f, 0.65f, 1.0f),
+            $"  • NPC 卖店产值：{stats.NpcTotalGil:N0} Gil    |    Universalis 板子估值：{stats.MarketTotalGil:N0} Gil");
+
+        if (stats.VoyageCount == 0)
+        {
+            ImGui.Spacing();
+            ImGui.TextWrapped("当前时间范围内暂无产物记录。下次进入部队工房收取潜水艇时（无论手动还是 AutoRetainer 自动收艇），插件会自动捕获产物并同步到桌面端 SubGuardManager。");
+            return;
+        }
+
+        ImGui.Spacing();
+        if (ImGui.CollapsingHeader($"各潜水艇收益表现 ({stats.BySubmarine.Count})###SubEarningsBySub", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            if (ImGui.BeginTable("SubEarningsTable", 4, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
+            {
+                ImGui.TableSetupColumn("潜水艇", ImGuiTableColumnFlags.WidthStretch, 1.5f);
+                ImGui.TableSetupColumn("趟数", ImGuiTableColumnFlags.WidthFixed, 48f);
+                ImGui.TableSetupColumn("累计收益", ImGuiTableColumnFlags.WidthStretch, 1.1f);
+                ImGui.TableSetupColumn("均趟收益", ImGuiTableColumnFlags.WidthStretch, 1.0f);
+                ImGui.TableHeadersRow();
+
+                foreach (var row in stats.BySubmarine)
+                {
+                    ImGui.TableNextRow();
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted($"{row.SubmarineName} ({row.CharacterDisplay})");
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted($"{row.VoyageCount}");
+                    ImGui.TableNextColumn();
+                    ImGui.TextColored(new Vector4(1.0f, 0.85f, 0.35f, 1.0f), $"{row.TotalGil:N0} Gil");
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted($"{row.AvgPerVoyageGil:N0} Gil");
+                }
+                ImGui.EndTable();
+            }
+        }
+
+        ImGui.Spacing();
+        if (ImGui.CollapsingHeader($"高价值产物汇总 (Top {stats.TopItems.Count})###SubEarningsTopItems", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            if (ImGui.BeginTable("TopItemsTable", 5, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
+            {
+                ImGui.TableSetupColumn("物品", ImGuiTableColumnFlags.WidthStretch, 1.7f);
+                ImGui.TableSetupColumn("数量", ImGuiTableColumnFlags.WidthFixed, 52f);
+                ImGui.TableSetupColumn("定价", ImGuiTableColumnFlags.WidthFixed, 46f);
+                ImGui.TableSetupColumn("单价", ImGuiTableColumnFlags.WidthStretch, 0.9f);
+                ImGui.TableSetupColumn("合计价值", ImGuiTableColumnFlags.WidthStretch, 1.1f);
+                ImGui.TableHeadersRow();
+
+                foreach (var item in stats.TopItems)
+                {
+                    ImGui.TableNextRow();
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted(item.IsHq ? $"{item.ItemName} (HQ)" : item.ItemName);
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted($"×{item.TotalCount:N0}");
+                    ImGui.TableNextColumn();
+                    ImGui.TextColored(
+                        item.PriceSource == "MB" ? new Vector4(0.45f, 0.78f, 1.0f, 1.0f) : new Vector4(0.50f, 0.90f, 0.58f, 1.0f),
+                        item.PriceSource == "MB" ? "板子" : "NPC");
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted($"{item.LatestUnitPrice:N0}");
+                    ImGui.TableNextColumn();
+                    ImGui.TextColored(new Vector4(1.0f, 0.85f, 0.35f, 1.0f), $"{item.TotalGil:N0} Gil");
+                }
+                ImGui.EndTable();
+            }
+        }
+
+        ImGui.Spacing();
+        var voyages = plugin.Loot.GetVoyagesSnapshot();
+        if (ImGui.CollapsingHeader($"最近收艇流水（显示前 30 趟 / 共 {voyages.Count} 趟）###SubEarningsRecent"))
+        {
+            foreach (var v in voyages.Take(30))
+            {
+                var dt = DateTimeOffset.FromUnixTimeSeconds(v.RecordedAtUnix).ToLocalTime().ToString("MM-dd HH:mm");
+                var routeTag = string.IsNullOrEmpty(v.Route) ? string.Empty : $" [{v.Route}]";
+                var itemsText = string.Join("、", v.Items.Select(i => $"{i.ItemName}{(i.IsHq ? "(HQ)" : "")}×{i.Count}"));
+                ImGui.TextColored(new Vector4(0.95f, 0.84f, 0.42f, 1.0f), $"[{dt}] {v.SubmarineName}{routeTag}  +{v.TotalGil:N0} Gil");
+                ImGui.TextDisabled($"    {itemsText}");
+            }
+        }
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        if (!confirmClearLoot)
+        {
+            if (ImGui.SmallButton("清空历史收益记录"))
+                confirmClearLoot = true;
+        }
+        else
+        {
+            ImGui.TextColored(new Vector4(1.0f, 0.4f, 0.4f, 1.0f), "确认永久清空全部产物与收益记录？");
+            ImGui.SameLine();
+            if (ImGui.SmallButton("确认清空"))
+            {
+                plugin.Loot.ClearAllHistory();
+                confirmClearLoot = false;
+            }
+            ImGui.SameLine();
+            if (ImGui.SmallButton("取消"))
+                confirmClearLoot = false;
+        }
+        ImGui.TextDisabled($"收益记录文件：{plugin.Loot.FilePath}");
     }
 
     private void DrawGuideTab()

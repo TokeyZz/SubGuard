@@ -33,15 +33,18 @@ public sealed class Plugin : IDalamudPlugin
     internal readonly ICondition Condition;
     internal readonly IGameGui GameGui;
     internal readonly IChatGui ChatGui;
+    internal readonly IDataManager DataManager;
     internal readonly IPluginLog Log;
 
     internal readonly SubGuardConfig Config;
     internal readonly string ConfigDir;
     internal readonly string StateFilePath;
+    internal readonly string LootHistoryFilePath;
     internal readonly string ColdStartFlagPath;
     internal readonly string AutoRetainerConfigPath;
 
     internal SubStateStore StateStore;
+    internal readonly LootTracker Loot;
     internal readonly UiWindows Ui;
     internal HealthCheckReport? LastHealthReport { get; private set; }
     private DateTime lastHealthCheckUtc = DateTime.MinValue;
@@ -75,6 +78,7 @@ public sealed class Plugin : IDalamudPlugin
 
     // Polling timers
     private DateTime lastWorkshopScanUtc = DateTime.MinValue;
+    private DateTime lastLootScanUtc = DateTime.MinValue;
     private DateTime lastArSyncUtc = DateTime.MinValue;
     private DateTime lastColdStartCheckUtc = DateTime.MinValue;
     private DateTime lastFuelConfirmUtc = DateTime.MinValue;
@@ -89,6 +93,7 @@ public sealed class Plugin : IDalamudPlugin
         ICondition condition,
         IGameGui gameGui,
         IChatGui chatGui,
+        IDataManager dataManager,
         IPluginLog log)
     {
         PluginInterface = pluginInterface;
@@ -99,6 +104,7 @@ public sealed class Plugin : IDalamudPlugin
         Condition = condition;
         GameGui = gameGui;
         ChatGui = chatGui;
+        DataManager = dataManager;
         Log = log;
 
         Config = PluginInterface.GetPluginConfig() as SubGuardConfig ?? new SubGuardConfig();
@@ -106,12 +112,14 @@ public sealed class Plugin : IDalamudPlugin
         ConfigDir = PluginInterface.GetPluginConfigDirectory();
         Directory.CreateDirectory(ConfigDir);
         StateFilePath = Path.Combine(ConfigDir, "state.json");
+        LootHistoryFilePath = Path.Combine(ConfigDir, "loot_history.json");
         ColdStartFlagPath = Path.Combine(ConfigDir, "coldstart.flag");
 
         var pluginConfigsRoot = Directory.GetParent(ConfigDir)?.FullName ?? ConfigDir;
         AutoRetainerConfigPath = Path.Combine(pluginConfigsRoot, "AutoRetainer", "DefaultConfig.json");
 
         StateStore = SubStatePersistence.Load(StateFilePath);
+        Loot = new LootTracker(this, LootHistoryFilePath);
 
         try { lifestreamIsBusy = PluginInterface.GetIpcSubscriber<bool>("Lifestream.IsBusy"); }
         catch { lifestreamIsBusy = null; }
@@ -521,6 +529,13 @@ public sealed class Plugin : IDalamudPlugin
             lastWorkshopScanUtc = nowUtc;
             ScanWorkshopMemory();
             TickAlertAutoCollectTimeout();
+        }
+
+        // 1.5 在部队工房内高频捕获收艇产物（每 120ms，确保 AutoRetainer 极速收艇也不会漏记）
+        if (Config.EnableLootTracking && IsInWorkshop() && (nowUtc - lastLootScanUtc).TotalMilliseconds >= 120)
+        {
+            lastLootScanUtc = nowUtc;
+            Loot.ScanWorkshopLoot();
         }
 
         // 2. 平时每 60 秒（自动收艇期间每 5 秒）同步一次 AutoRetainer 离线配置

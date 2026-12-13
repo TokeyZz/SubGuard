@@ -24,6 +24,7 @@ public sealed class ManagerConfig
     public bool StartWithWindows { get; set; } = true;
     public bool AutoCheckUpdate { get; set; } = true;
     public string SkippedUpdateVersion { get; set; } = string.Empty;
+    public string UniversalisWorld { get; set; } = string.Empty;
 
     public string LastDailyTriggeredDate { get; set; } = string.Empty;
 
@@ -62,6 +63,7 @@ public static class AppPaths
 
     public static readonly string ManagerConfigPath = Path.Combine(SubGuardConfigDir, "manager_config.json");
     public static readonly string StateFilePath = Path.Combine(SubGuardConfigDir, "state.json");
+    public static readonly string LootHistoryPath = Path.Combine(SubGuardConfigDir, "loot_history.json");
     public static readonly string ColdStartFlagPath = Path.Combine(SubGuardConfigDir, "coldstart.flag");
     public static readonly string AutoRetainerConfigPath = Path.Combine(
         XivLauncherRoamingDir, "pluginConfigs", "AutoRetainer", "DefaultConfig.json");

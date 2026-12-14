@@ -529,13 +529,13 @@ public sealed class UiWindows
         ImGui.TextColored(new Vector4(0.45f, 0.78f, 1.0f, 1.0f), "• 桌面端 SubGuardManager.exe（你没开游戏时负责）：");
         BulletWrapped("开机极低占用静默后台运行（待机约 2MB 内存、0% CPU），可自由开关右下角托盘图标。");
         BulletWrapped("监测到归航时在屏幕右下角弹出不抢焦点的独立浮窗 + 柔和风铃音（无视系统通知静音）。");
-        BulletWrapped("到达每日定时时间或弹窗超时未点击时，写入 coldstart.flag，自动拉起 XIVLauncherCN 并点击「启动游戏」（兼容启动器自更新，遇到更新游戏自动安全跳过）。");
+        BulletWrapped("点击弹窗立即收艇或弹窗超时未点击时，写入 coldstart.flag，自动拉起 XIVLauncherCN 并点击「启动游戏」（兼容启动器自更新，遇到更新游戏自动安全跳过）。");
         BulletWrapped("游戏关闭后，可在桌面端【配置体检与修复】页一键初始化/修复 AutoRetainer 与启动器配置。");
 
         ImGui.Spacing();
         ImGui.TextColored(new Vector4(0.98f, 0.82f, 0.36f, 1.0f), "二、下载配套桌面端 SubGuardManager.exe（冷启动 + 离线弹窗 + 一键修复）");
         ImGui.Separator();
-        ImGui.TextWrapped("若需在未开 FF14 时接收右下角不抢焦点弹窗、每日定时冷启动收艇或一键初始化/修复插件配置，请下载配套桌面端安装包 SubGuardManager-Setup.exe：");
+        ImGui.TextWrapped("若需在未开 FF14 时接收右下角不抢焦点弹窗、归航超时自动冷启动收艇或一键初始化/修复插件配置，请下载配套桌面端安装包 SubGuardManager-Setup.exe：");
         ImGui.TextColored(new Vector4(0.45f, 0.78f, 1.0f, 1.0f), DesktopReleasesUrl);
         if (ImGui.Button("打开下载页面 (GitHub Releases)"))
             OpenExternalUrl(DesktopReleasesUrl);

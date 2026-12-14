@@ -309,9 +309,6 @@ public partial class MainWindow : Window
         AccountArgBox.Text = config.AccountArg;
         TimeoutSecBox.Text = config.ColdStartTimeoutSeconds.ToString();
 
-        EnableDailyCheck.IsChecked = config.EnableDailyColdStart;
-        DailyTimeBox.Text = config.DailyColdStartTime;
-
         EnablePopupCheck.IsChecked = config.EnableOfflinePopup;
         EnableSoundCheck.IsChecked = config.EnablePopupSound;
         AutoLaunchCheck.IsChecked = config.AutoLaunchOnPopupTimeout;
@@ -327,14 +324,6 @@ public partial class MainWindow : Window
     private bool ReadUiToConfig(out string error)
     {
         error = string.Empty;
-        var timeStr = DailyTimeBox.Text.Trim();
-        if (!TimeSpan.TryParseExact(timeStr, [@"hh\:mm", @"h\:mm"], null, out var parsedTime) || parsedTime.Days > 0)
-        {
-            error = "每日定时冷启动时间格式不正确，请使用 24 小时制 HH:mm（例如 08:30）。";
-            return false;
-        }
-        var normalizedTime = $"{parsedTime.Hours:D2}:{parsedTime.Minutes:D2}";
-        DailyTimeBox.Text = normalizedTime;
 
         if (!int.TryParse(TimeoutSecBox.Text.Trim(), out var timeoutSec) || timeoutSec < 30 || timeoutSec > 900)
         {
@@ -357,12 +346,6 @@ public partial class MainWindow : Window
         config.LauncherPath = LauncherPathBox.Text.Trim();
         config.AccountArg = AccountArgBox.Text.Trim();
         config.ColdStartTimeoutSeconds = timeoutSec;
-
-        if (!string.Equals(config.DailyColdStartTime, normalizedTime, StringComparison.Ordinal))
-            config.LastDailyTriggeredDate = string.Empty;
-
-        config.EnableDailyColdStart = EnableDailyCheck.IsChecked == true;
-        config.DailyColdStartTime = normalizedTime;
 
         config.EnableOfflinePopup = EnablePopupCheck.IsChecked == true;
         config.EnablePopupSound = EnableSoundCheck.IsChecked == true;
@@ -449,7 +432,6 @@ public partial class MainWindow : Window
     private void OnTick()
     {
         RefreshSubmarinesAndEvaluate(forceRead: false);
-        CheckDailyColdStart();
     }
 
     private void RefreshSubmarinesAndEvaluate(bool forceRead)
@@ -540,9 +522,7 @@ public partial class MainWindow : Window
                 SidebarStatusTitle.Text = "后台监控中";
             }
 
-            SidebarStatusSub.Text = config.EnableDailyColdStart
-                ? $"每日 {config.DailyColdStartTime} · {(config.ShowTrayIcon ? "托盘显示" : "托盘隐身")}"
-                : $"仅归航提醒 · {(config.ShowTrayIcon ? "托盘显示" : "托盘隐身")}";
+            SidebarStatusSub.Text = $"归航提醒 · {(config.ShowTrayIcon ? "托盘显示" : "托盘隐身")}";
         }
 
         if (isTestPopup)
@@ -651,28 +631,6 @@ public partial class MainWindow : Window
         pop.UpdateContent(title, body, countdown, config.SnoozeMinutes);
     }
 
-    private void CheckDailyColdStart()
-    {
-        if (!config.EnableDailyColdStart || ColdStarter.IsRunning)
-            return;
-
-        if (!TimeSpan.TryParseExact(config.DailyColdStartTime, [@"hh\:mm", @"h\:mm"], null, out var targetTime) || targetTime.Days > 0)
-            return;
-
-        var now = DateTime.Now;
-        var today = now.ToString("yyyy-MM-dd");
-        if (config.LastDailyTriggeredDate == today)
-            return;
-
-        if (now.Hour == targetTime.Hours && now.Minute == targetTime.Minutes)
-        {
-            config.LastDailyTriggeredDate = today;
-            ConfigStore.Save(config);
-            AppendLog($"到达每日定时冷启动时间 ({config.DailyColdStartTime})，开始执行自动冷启动...");
-            _ = TriggerColdStartAsync($"每日 {config.DailyColdStartTime} 定时触发");
-        }
-    }
-
     private async Task TriggerColdStartAsync(string reason)
     {
         AppendLog($"开始冷启动（原因：{reason}）...");
@@ -772,7 +730,7 @@ public partial class MainWindow : Window
 
         PageHeaderTitle.Text = NavOverview.IsChecked == true ? "舰队概览"
             : NavEarnings.IsChecked == true ? "收益统计"
-            : NavColdStart.IsChecked == true ? "冷启动与定时"
+            : NavColdStart.IsChecked == true ? "冷启动设置"
             : NavAlerts.IsChecked == true ? "弹窗与自动化"
             : NavDoctor.IsChecked == true ? "配置体检与修复"
             : NavSystem.IsChecked == true ? "托盘、更新与日志"
@@ -1009,7 +967,6 @@ public partial class MainWindow : Window
         if (isInitializingUi) return;
 
         // 拨动开关独立保存，不受其他页面尚未保存的文本框内容影响
-        config.EnableDailyColdStart = EnableDailyCheck.IsChecked == true;
         config.EnableOfflinePopup = EnablePopupCheck.IsChecked == true;
         config.EnablePopupSound = EnableSoundCheck.IsChecked == true;
         config.AutoLaunchOnPopupTimeout = AutoLaunchCheck.IsChecked == true;
@@ -1031,9 +988,7 @@ public partial class MainWindow : Window
         if (!config.EnableOfflinePopup && !isTestPopup && popupWindow?.IsVisible == true)
             popupWindow.HideSafely();
 
-        SidebarStatusSub.Text = config.EnableDailyColdStart
-            ? $"每日 {config.DailyColdStartTime} · {(config.ShowTrayIcon ? "托盘显示" : "托盘隐身")}"
-            : $"仅归航提醒 · {(config.ShowTrayIcon ? "托盘显示" : "托盘隐身")}";
+        SidebarStatusSub.Text = $"归航提醒 · {(config.ShowTrayIcon ? "托盘显示" : "托盘隐身")}";
 
         ShowSavedBadge();
     }
@@ -1064,7 +1019,7 @@ public partial class MainWindow : Window
         ConfigStore.ApplyStartupRegistry(config.StartWithWindows);
         UpdateTrayVisibility();
         ShowSavedBadge();
-        AppendLog($"设置已保存（每日冷启动：{(config.EnableDailyColdStart ? config.DailyColdStartTime : "关闭")}，托盘：{(config.ShowTrayIcon ? "显示" : "隐藏")}，开机自启：{(config.StartWithWindows ? "开" : "关")}）。");
+        AppendLog($"设置已保存（超时自动冷启动：{(config.AutoLaunchOnPopupTimeout ? $"{config.AutoLaunchTimeoutMinutes} 分钟" : "关闭")}，托盘：{(config.ShowTrayIcon ? "显示" : "隐藏")}，开机自启：{(config.StartWithWindows ? "开" : "关")}）。");
     }
 
     private void RunColdStartNow_Click(object sender, RoutedEventArgs e)

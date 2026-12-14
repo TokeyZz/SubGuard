@@ -11,9 +11,6 @@ public sealed class ManagerConfig
     public string AccountArg { get; set; } = string.Empty;
     public int ColdStartTimeoutSeconds { get; set; } = 300;
 
-    public bool EnableDailyColdStart { get; set; } = true;
-    public string DailyColdStartTime { get; set; } = "08:30";
-
     public bool EnableOfflinePopup { get; set; } = true;
     public bool EnablePopupSound { get; set; } = true;
     public bool AutoLaunchOnPopupTimeout { get; set; } = true;
@@ -25,8 +22,6 @@ public sealed class ManagerConfig
     public bool AutoCheckUpdate { get; set; } = true;
     public string SkippedUpdateVersion { get; set; } = string.Empty;
     public string UniversalisWorld { get; set; } = string.Empty;
-
-    public string LastDailyTriggeredDate { get; set; } = string.Empty;
 
     private static string DetectDefaultLauncherPath()
     {

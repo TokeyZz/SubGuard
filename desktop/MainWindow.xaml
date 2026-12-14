@@ -335,7 +335,7 @@
                         <RadioButton x:Name="NavColdStart" Style="{StaticResource NavTab}" Checked="Nav_Checked">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="⚡" FontSize="14" Width="22" Foreground="#5EB5F7" />
-                                <TextBlock Text="冷启动与定时" />
+                                <TextBlock Text="冷启动设置" />
                             </StackPanel>
                         </RadioButton>
                         <RadioButton x:Name="NavAlerts" Style="{StaticResource NavTab}" Checked="Nav_Checked">
@@ -373,7 +373,7 @@
                                     <Ellipse x:Name="SidebarStatusDot" Width="8" Height="8" Fill="#35B86D" Margin="0,0,7,0" VerticalAlignment="Center" />
                                     <TextBlock x:Name="SidebarStatusTitle" Text="后台监控中" FontSize="12" FontWeight="SemiBold" Foreground="#E6EDF8" />
                                 </StackPanel>
-                                <TextBlock x:Name="SidebarStatusSub" Text="每日 08:30 冷启动" FontSize="11" Foreground="#7A87A0" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="SidebarStatusSub" Text="归航提醒 · 托盘显示" FontSize="11" Foreground="#7A87A0" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                         </Border>
 
@@ -714,12 +714,12 @@
                             </Border>
                         </StackPanel>
 
-                        <!-- PAGE 2: 冷启动与定时 -->
+                        <!-- PAGE 2: 冷启动设置 -->
                         <StackPanel x:Name="PageColdStart" Visibility="Collapsed">
                             <Border Style="{StaticResource SettingCard}">
                                 <StackPanel>
                                     <TextBlock Text="启动器配置（XIVLauncherCN）" FontSize="14.5" FontWeight="SemiBold" Foreground="#F2F6FC" Margin="0,0,0,4" />
-                                    <TextBlock Text="自动登录、自动点过自更新【更新日志】、检测到【更新游戏】自动安全跳过" FontSize="12" Foreground="#7B88A1" Margin="0,0,0,14" />
+                                    <TextBlock Text="仅在检测到潜水艇归航并点击【立即冷启动收艇】或弹窗超时未操作时触发；自动登录、自动点过自更新【更新日志】、检测到【更新游戏】自动安全跳过" FontSize="12" Foreground="#7B88A1" TextWrapping="Wrap" Margin="0,0,0,14" />
 
                                     <TextBlock Text="启动器路径" FontSize="12" Foreground="#A3B0C7" Margin="0,0,0,6" />
                                     <Grid Margin="0,0,0,14">
@@ -748,28 +748,6 @@
                                         </StackPanel>
                                     </Grid>
                                 </StackPanel>
-                            </Border>
-
-                            <Border Style="{StaticResource SettingCard}">
-                                <Grid>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <Grid Grid.Row="0">
-                                        <StackPanel>
-                                            <TextBlock Text="每日定时冷启动" FontSize="14.5" FontWeight="SemiBold" Foreground="#F2F6FC" />
-                                            <TextBlock Text="每天到达指定时间自动拉起游戏检查并收艇，收完自动关闭游戏" FontSize="12" Foreground="#7B88A1" Margin="0,3,0,0" />
-                                        </StackPanel>
-                                        <CheckBox x:Name="EnableDailyCheck" HorizontalAlignment="Right" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
-                                    </Grid>
-
-                                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,14,0,0">
-                                        <TextBlock Text="每日触发时间（24小时制）：" VerticalAlignment="Center" Foreground="#B7C3D9" Margin="0,0,10,0" />
-                                        <TextBox x:Name="DailyTimeBox" Width="96" HorizontalContentAlignment="Center" FontSize="14" FontWeight="SemiBold" />
-                                        <TextBlock Text="例如 08:30" VerticalAlignment="Center" Foreground="#6E7C96" FontSize="12" Margin="10,0,0,0" />
-                                    </StackPanel>
-                                </Grid>
                             </Border>
 
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,4,0,0">
@@ -1015,7 +993,7 @@
                                         <Border Grid.Column="0" Background="#121722" BorderBrush="#26324A" BorderThickness="1" CornerRadius="10" Padding="13,11">
                                             <StackPanel>
                                                 <TextBlock Text="① 桌面端 · SubGuardManager.exe" FontSize="13" FontWeight="SemiBold" Foreground="#69C0FF" Margin="0,0,0,6" />
-                                                <TextBlock Text="• 负责【游戏未启动时】的极低占用后台监控（待机约 2MB 内存、0% CPU）。&#10;• 读 state.json 感知归航，右下角弹出不抢焦点的独立浮窗与轻柔风铃音（无视系统通知静音）。&#10;• 到达每日定时或弹窗超时未操作时，写入 coldstart.flag，自动拉起 XIVLauncherCN 并点击「启动游戏」（兼容启动器自更新日志弹窗，遇到「更新游戏」安全跳过）。&#10;• 游戏关闭时可一键体检与安全修复依赖插件配置。"
+                                                <TextBlock Text="• 负责【游戏未启动时】的极低占用后台监控（待机约 2MB 内存、0% CPU）。&#10;• 读 state.json 感知归航（关机错过归航时间时，下次开机后也会立刻补检），右下角弹出不抢焦点的独立浮窗与轻柔风铃音（无视系统通知静音）。&#10;• 点击弹窗立即收艇或弹窗超时未操作时，写入 coldstart.flag，自动拉起 XIVLauncherCN 并点击「启动游戏」（兼容启动器自更新日志弹窗，遇到「更新游戏」安全跳过）。&#10;• 游戏关闭时可一键体检与安全修复依赖插件配置。"
                                                            FontSize="12" Foreground="#C5D0E4" LineHeight="20" TextWrapping="Wrap" />
                                             </StackPanel>
                                         </Border>
@@ -1041,7 +1019,7 @@
                                                FontSize="12" Foreground="#C5D0E4" LineHeight="20" TextWrapping="Wrap" Margin="0,0,0,12" />
 
                                     <TextBlock Text="2. 日常托管方式" FontSize="13" FontWeight="SemiBold" Foreground="#F5C36A" Margin="0,0,0,4" />
-                                    <TextBlock Text="• 开机后软件自动以极低占用静默常驻后台；无需一直开着主窗口，直接点右上角「✕」或「隐藏到后台」即可。&#10;• 若想彻底隐身无感运行，可在【托盘、更新与日志】关闭「显示右下角系统托盘图标」；之后需要改设置时，随时双击桌面「FF14 潜水艇管家」图标即可唤出主窗口。&#10;• 在【托盘、更新与日志】可自由开关「自动检查桌面端更新」或随时点击「手动检查更新」一键静默升级。&#10;• 在【冷启动与定时】可调整每日强制检查时间（如 20:00）；在【弹窗与自动化】可调整超时自动收艇分钟数与延后时长。"
+                                    <TextBlock Text="• 开机后软件自动以极低占用静默常驻后台；无需一直开着主窗口，直接点右上角「✕」或「隐藏到后台」即可。&#10;• 若想彻底隐身无感运行，可在【托盘、更新与日志】关闭「显示右下角系统托盘图标」；之后需要改设置时，随时双击桌面「FF14 潜水艇管家」图标即可唤出主窗口。&#10;• 在【托盘、更新与日志】可自由开关「自动检查桌面端更新」或随时点击「手动检查更新」一键静默升级。&#10;• 在【冷启动设置】可配置启动器路径与超时上限；在【弹窗与自动化】可调整超时自动收艇分钟数与延后时长。"
                                                FontSize="12" Foreground="#C5D0E4" LineHeight="20" TextWrapping="Wrap" Margin="0,0,0,12" />
 
                                     <TextBlock Text="3. 游戏内常用斜杠命令" FontSize="13" FontWeight="SemiBold" Foreground="#F5C36A" Margin="0,0,0,6" />

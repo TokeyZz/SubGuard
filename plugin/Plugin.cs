@@ -477,6 +477,7 @@ public sealed class Plugin : IDalamudPlugin
         coldStartArIdleSinceUtc = null;
         pendingTitleScreenExitUtc = null;
         expectedSubKeys.Clear();
+        ClearColdStartFlag();
 
         if (IsPluginLoaded("AutoRetainer"))
             CommandManager.ProcessCommand("/ays m d");
@@ -566,6 +567,7 @@ public sealed class Plugin : IDalamudPlugin
         if (pendingTitleScreenExitUtc.HasValue && nowUtc >= pendingTitleScreenExitUtc.Value)
         {
             pendingTitleScreenExitUtc = null;
+            ClearColdStartFlag();
             Log.Information("[SubGuard] 冷启动收尾退出时间到，正在安全退出游戏。");
             Environment.Exit(0);
         }
@@ -675,6 +677,48 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
+    private bool TryReadActiveColdStartSession(out int ownerPid, out long startedUnix)
+    {
+        ownerPid = 0;
+        startedUnix = 0;
+        try
+        {
+            var text = File.ReadAllText(ColdStartFlagPath).Trim();
+            if (!text.StartsWith("ACTIVE:", StringComparison.Ordinal))
+                return false;
+
+            var parts = text.Split(':');
+            if (parts.Length >= 3 && int.TryParse(parts[1], out ownerPid) && long.TryParse(parts[2], out startedUnix))
+                return true;
+        }
+        catch { }
+
+        return false;
+    }
+
+    private void MarkColdStartFlagActive(long startedUnix)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(ColdStartFlagPath)!);
+            File.WriteAllText(ColdStartFlagPath, $"ACTIVE:{Environment.ProcessId}:{startedUnix}");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "[SubGuard] 写入冷启动会话 PID 标记失败");
+        }
+    }
+
+    private void ClearColdStartFlag()
+    {
+        try
+        {
+            if (File.Exists(ColdStartFlagPath))
+                File.Delete(ColdStartFlagPath);
+        }
+        catch { }
+    }
+
     private void CheckColdStartFlag()
     {
         if (!File.Exists(ColdStartFlagPath))
@@ -682,16 +726,60 @@ public sealed class Plugin : IDalamudPlugin
 
         try
         {
+            var hasAr = IsPluginLoaded("AutoRetainer");
+
+            // 0. 检查是否已绑定到某个游戏进程（用于插件在冷启动中途被卫月热更新重载后无缝恢复状态）
+            if (TryReadActiveColdStartSession(out var ownerPid, out var startedUnix))
+            {
+                var currentPid = Environment.ProcessId;
+                var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                if (ownerPid != currentPid || nowUnix - startedUnix > 20 * 60)
+                {
+                    // 其他旧游戏进程闪退残留或超过 20 分钟的过期会话，直接清理，不影响正常手动游玩
+                    ClearColdStartFlag();
+                    coldStartHandledThisSession = true;
+                    return;
+                }
+
+                if (Config.UseAutoRetainer && hasAr)
+                {
+                    if (!IsAutoRetainerReadyForColdStart())
+                        return;
+
+                    coldStartHandledThisSession = true;
+                    currentRunIsColdStart = true;
+                    Stage = AutoCollectStage.RunningAutoRetainer;
+                    StageMessage = "冷启动模式（插件热更新后已自动接管）：等待收艇完成并自动退出...";
+                    var startedUtc = DateTimeOffset.FromUnixTimeSeconds(startedUnix).UtcDateTime;
+                    stageStartedUtc = startedUtc;
+                    arStartedUtc = startedUtc;
+
+                    if (GetReadySubmarines().Count > 0 && !GetAutoRetainerMultiModeEnabled())
+                    {
+                        CommandManager.ProcessCommand("/ays m e");
+                        try { autoRetainerEnableMultiMode?.InvokeAction(); } catch { }
+                    }
+
+                    Log.Information("[SubGuard] 检测到当前游戏进程 (PID={Pid}) 正处于冷启动会话，插件热更新重载后已无缝接管自动收尾退出流程。", currentPid);
+                    return;
+                }
+
+                if (ClientState.IsLoggedIn && PlayerState.IsLoaded && !Condition[ConditionFlag.BetweenAreas])
+                {
+                    coldStartHandledThisSession = true;
+                    StartAutoCollect(isColdStart: true);
+                }
+                return;
+            }
+
             var writeUtc = File.GetLastWriteTimeUtc(ColdStartFlagPath);
             if ((DateTime.UtcNow - writeUtc).TotalMinutes > 15)
             {
                 // 过期标记直接清理，避免影响后续正常手动游玩
-                File.Delete(ColdStartFlagPath);
+                ClearColdStartFlag();
                 coldStartHandledThisSession = true;
                 return;
             }
-
-            var hasAr = IsPluginLoaded("AutoRetainer");
 
             // 情况 A：装了 AutoRetainer，等其命令与 IPC 彻底就绪后再从标题画面启动 MultiMode
             if (Config.UseAutoRetainer && hasAr)
@@ -716,13 +804,15 @@ public sealed class Plugin : IDalamudPlugin
                     }
                 }
 
-                File.Delete(ColdStartFlagPath);
+                // 不立即删除，而是绑定到当前游戏进程 PID，防止冷启动途中插件被卫月自动热更新后丢失冷启动状态
+                var nowUtc = DateTime.UtcNow;
+                MarkColdStartFlagActive(new DateTimeOffset(nowUtc).ToUnixTimeSeconds());
                 coldStartHandledThisSession = true;
                 currentRunIsColdStart = true;
                 Stage = AutoCollectStage.RunningAutoRetainer;
                 StageMessage = "冷启动模式：已触发 AutoRetainer 自动选角与收艇...";
-                stageStartedUtc = DateTime.UtcNow;
-                arStartedUtc = DateTime.UtcNow;
+                stageStartedUtc = nowUtc;
+                arStartedUtc = nowUtc;
 
                 CommandManager.ProcessCommand("/ays m e");
                 if (!GetAutoRetainerMultiModeEnabled())
@@ -765,14 +855,14 @@ public sealed class Plugin : IDalamudPlugin
                     }
                 }
 
-                Log.Information("[SubGuard] 检测到冷启动标记且 AutoRetainer IPC 已就绪，已启用 MultiMode (Status={Status})。", GetAutoRetainerMultiModeEnabled());
+                Log.Information("[SubGuard] 检测到冷启动标记且 AutoRetainer IPC 已就绪，已启用 MultiMode (Status={Status})，会话已绑定 PID={Pid}。", GetAutoRetainerMultiModeEnabled(), Environment.ProcessId);
                 return;
             }
 
             // 情况 B：未装 AutoRetainer，等角色登录完成后至少自动传回工房
             if (ClientState.IsLoggedIn && PlayerState.IsLoaded && !Condition[ConditionFlag.BetweenAreas])
             {
-                File.Delete(ColdStartFlagPath);
+                MarkColdStartFlagActive(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                 coldStartHandledThisSession = true;
                 StartAutoCollect(isColdStart: true);
             }
@@ -869,6 +959,8 @@ public sealed class Plugin : IDalamudPlugin
                     idleSinceUtc = null;
                     coldStartArIdleSinceUtc = null;
                     expectedSubKeys.Clear();
+                    if (wasColdStart)
+                        ClearColdStartFlag();
 
                     if (wasColdStart && Config.ColdStartShutdownAfterCollect)
                     {

@@ -5,7 +5,7 @@ using System.Windows.Automation;
 
 namespace SubGuardManager;
 
-public sealed record ColdStartResult(bool Success, string Message);
+public sealed record ColdStartResult(bool Success, string Message, bool ShouldSuppressRetry = false);
 
 public static class ColdStarter
 {
@@ -128,7 +128,7 @@ public static class ColdStarter
                             {
                                 ClearColdStartFlag();
                                 log("检测到【更新游戏】按钮，说明游戏需要更新，已安全中止冷启动。");
-                                return new ColdStartResult(false, "检测到游戏需要更新，已安全跳过本次冷启动。");
+                                return new ColdStartResult(false, "检测到游戏需要更新，已安全跳过本次冷启动。", ShouldSuppressRetry: true);
                             }
 
                             // 3. 查找并点击【启动游戏】

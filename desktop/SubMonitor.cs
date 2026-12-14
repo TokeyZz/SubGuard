@@ -75,17 +75,15 @@ public static class SubDataReader
         if (!forceReload && hasCache && stateStamp == lastStateStamp && arStamp == lastArStamp)
             return cachedSubs;
 
-        lastStateStamp = stateStamp;
-        lastArStamp = arStamp;
-
         var map = new Dictionary<string, SubViewItem>(StringComparer.Ordinal);
+        var allReadsSucceeded = true;
 
         // 1. 优先读取 SubGuard state.json
         if (stateStamp.Exists)
         {
             try
             {
-                using var doc = JsonDocument.Parse(File.ReadAllText(AppPaths.StateFilePath, Encoding.UTF8));
+                using var doc = JsonDocument.Parse(ReadAllTextShared(AppPaths.StateFilePath));
                 if (doc.RootElement.TryGetProperty("Characters", out var chars) && chars.ValueKind == JsonValueKind.Object)
                 {
                     foreach (var prop in chars.EnumerateObject())
@@ -118,7 +116,10 @@ public static class SubDataReader
                     }
                 }
             }
-            catch { }
+            catch
+            {
+                allReadsSucceeded = false;
+            }
         }
 
         // 2. 兜底补充 AutoRetainer DefaultConfig.json
@@ -126,7 +127,7 @@ public static class SubDataReader
         {
             try
             {
-                using var doc = JsonDocument.Parse(File.ReadAllText(AppPaths.AutoRetainerConfigPath, Encoding.UTF8));
+                using var doc = JsonDocument.Parse(ReadAllTextShared(AppPaths.AutoRetainerConfigPath));
                 if (doc.RootElement.TryGetProperty("OfflineData", out var offline) && offline.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var ch in offline.EnumerateArray())
@@ -165,15 +166,31 @@ public static class SubDataReader
                     }
                 }
             }
-            catch { }
+            catch
+            {
+                allReadsSucceeded = false;
+            }
         }
 
+        // 任一存在的文件因瞬时写锁读取失败时，不污染缓存也不推进时间戳，确保下一轮自动重试
+        if (!allReadsSucceeded)
+            return hasCache ? cachedSubs : map.Values.OrderBy(x => x.CharacterDisplay, StringComparer.Ordinal).ThenBy(x => x.Slot).ToList();
+
+        lastStateStamp = stateStamp;
+        lastArStamp = arStamp;
         cachedSubs = map.Values
             .OrderBy(x => x.CharacterDisplay, StringComparer.Ordinal)
             .ThenBy(x => x.Slot)
             .ToList();
         hasCache = true;
         return cachedSubs;
+    }
+
+    internal static string ReadAllTextShared(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var sr = new StreamReader(fs, Encoding.UTF8);
+        return sr.ReadToEnd();
     }
 
     private static (bool Exists, DateTime WriteUtc, long Length) GetFileStamp(string path)

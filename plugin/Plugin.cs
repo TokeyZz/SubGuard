@@ -631,12 +631,25 @@ public sealed class Plugin : IDalamudPlugin
         var sig = BuildSignature(readySubs);
         if (sig != lastSeenReadySignature)
         {
+            var wasAlreadyCounting = alertCountdownStartUnix > 0
+                && !string.IsNullOrEmpty(lastSeenReadySignature)
+                && lastSeenReadySignature != dismissedSignature
+                && snoozeUntilUnix <= DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
             lastSeenReadySignature = sig;
             if (sig != dismissedSignature)
             {
                 snoozeUntilUnix = 0;
-                alertCountdownStartUnix = 0;
-                alertCountdownSignature = string.Empty;
+                if (wasAlreadyCounting)
+                {
+                    // 弹窗已在倒计时中，只是第 2/3/4 艘陆续归航，保留原开始时间不重置倒计时
+                    alertCountdownSignature = sig;
+                }
+                else
+                {
+                    alertCountdownStartUnix = 0;
+                    alertCountdownSignature = string.Empty;
+                }
             }
         }
 
@@ -919,7 +932,22 @@ public sealed class Plugin : IDalamudPlugin
 
                 if (arElapsed > 900.0)
                 {
+                    var wasColdStartTimeout = currentRunIsColdStart;
                     EmergencyStop("自动收艇超时（15分钟），已自动停止");
+                    if (wasColdStartTimeout && Config.ColdStartShutdownAfterCollect)
+                    {
+                        if (ClientState.IsLoggedIn && PlayerState.IsLoaded)
+                        {
+                            ChatGui.Print("[SubGuard] 冷启动收艇已超过 15 分钟上限，将在 15 秒后自动关闭游戏防止长时间挂机。");
+                            CommandManager.ProcessCommand("/ays shutdown 0 0 15");
+                            pendingTitleScreenExitUtc = DateTime.UtcNow.AddSeconds(75);
+                        }
+                        else
+                        {
+                            Log.Warning("[SubGuard] 冷启动停留在标题/排队界面已超时 15 分钟，将在 10 秒后安全退出游戏防止通宵挂机。");
+                            pendingTitleScreenExitUtc = DateTime.UtcNow.AddSeconds(10);
+                        }
+                    }
                     break;
                 }
 
@@ -1076,7 +1104,9 @@ public sealed class Plugin : IDalamudPlugin
             if (!File.Exists(AutoRetainerConfigPath))
                 return;
 
-            var json = File.ReadAllText(AutoRetainerConfigPath);
+            using var fs = new FileStream(AutoRetainerConfigPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sr = new StreamReader(fs, System.Text.Encoding.UTF8);
+            var json = sr.ReadToEnd();
             using var doc = JsonDocument.Parse(json);
             if (!doc.RootElement.TryGetProperty("OfflineData", out var offlineArr) || offlineArr.ValueKind != JsonValueKind.Array)
                 return;

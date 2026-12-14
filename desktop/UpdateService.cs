@@ -253,6 +253,19 @@ public static class UpdateService
             throw new IOException($"下载校验失败（预期 {release.AssetSize} 字节，实际 {fi.Length} 字节）。");
         }
 
+        // 校验 Windows PE 文件头 "MZ" 魔数，防止被网络代理/网关返回错误 HTML 页面
+        var header = new byte[2];
+        await using (var checkFs = File.OpenRead(tempPath))
+        {
+            var headerRead = await checkFs.ReadAsync(header.AsMemory(0, 2), ct).ConfigureAwait(false);
+            if (headerRead < 2 || header[0] != 0x4D || header[1] != 0x5A)
+            {
+                checkFs.Close();
+                try { File.Delete(tempPath); } catch { }
+                throw new IOException("下载校验失败：文件不是有效的 Windows 安装程序（可能被网络代理拦截）。");
+            }
+        }
+
         File.Move(tempPath, finalPath, overwrite: true);
         onProgress?.Invoke(100, fi.Length, totalBytes > 0 ? totalBytes : fi.Length);
         return finalPath;

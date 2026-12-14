@@ -134,14 +134,14 @@ public static class LootService
             if (!forceReload && stamp == cachedStamp)
                 return cachedStore;
 
-            cachedStamp = stamp;
             if (!fi.Exists)
             {
+                cachedStamp = stamp;
                 cachedStore = new LootHistoryStore();
                 return cachedStore;
             }
 
-            var json = File.ReadAllText(path, Encoding.UTF8);
+            var json = SubDataReader.ReadAllTextShared(path);
             var parsed = JsonSerializer.Deserialize<LootHistoryStore>(json, JsonOptions);
             if (parsed != null)
             {
@@ -152,10 +152,12 @@ public static class LootService
             {
                 cachedStore = new LootHistoryStore();
             }
+            // 仅在真正读取并反序列化成功后才推进文件戳，避免撞锁跳过新数据
+            cachedStamp = stamp;
         }
         catch
         {
-            // Keep previous cache on transient read lock
+            // Keep previous cache & stamp on transient read lock
         }
 
         return cachedStore;
@@ -165,10 +167,31 @@ public static class LootService
     {
         Directory.CreateDirectory(AppPaths.SubGuardConfigDir);
         store.UpdatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var tmp = AppPaths.LootHistoryPath + ".tmp";
+        var tmp = AppPaths.LootHistoryPath + $".{Environment.ProcessId}.tmp";
         var json = JsonSerializer.Serialize(store, JsonOptions);
         File.WriteAllText(tmp, json, new UTF8Encoding(false));
-        File.Move(tmp, AppPaths.LootHistoryPath, overwrite: true);
+
+        Exception? lastEx = null;
+        for (var attempt = 0; attempt < 6; attempt++)
+        {
+            try
+            {
+                File.Move(tmp, AppPaths.LootHistoryPath, overwrite: true);
+                lastEx = null;
+                break;
+            }
+            catch (IOException ex)
+            {
+                lastEx = ex;
+                Thread.Sleep(80);
+            }
+        }
+
+        if (lastEx != null)
+        {
+            try { File.Delete(tmp); } catch { }
+            throw lastEx;
+        }
 
         var fi = new FileInfo(AppPaths.LootHistoryPath);
         cachedStamp = fi.Exists ? (true, fi.LastWriteTimeUtc, fi.Length) : (false, DateTime.MinValue, 0L);
@@ -389,8 +412,10 @@ public static class LootService
             priceByWorld[world] = worldPrices;
         }
 
+        // 写回前重新加载磁盘最新记录再合并价格，防止网络请求期间游戏内新写入的航次被覆盖丢失
+        var latestStore = Load(forceReload: true);
         var updatedCount = 0;
-        foreach (var v in store.Voyages)
+        foreach (var v in latestStore.Voyages)
         {
             if (cutoff > 0 && v.RecordedAtUnix < cutoff)
                 continue;
@@ -420,7 +445,7 @@ public static class LootService
                 v.RecalculateTotals();
         }
 
-        SaveAtomic(store);
+        SaveAtomic(latestStore);
         return (true, updatedCount, $"✓ 已更新 {updatedCount} 条可交易材料的 Universalis 板子价（{DateTime.Now:HH:mm:ss}）");
     }
 

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -113,7 +114,7 @@ public sealed class LootTracker
     private readonly object storeLock = new();
     private readonly HashSet<string> knownVoyageKeys = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> lastSlotFingerprint = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (uint Nq, uint Hq, long FetchedAtUnix)> priceCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (uint Nq, uint Hq, long FetchedAtUnix)> priceCache = new(StringComparer.Ordinal);
 
     private LootHistoryStore store;
     private int isRefreshingPrices;
@@ -717,7 +718,9 @@ public sealed class LootTracker
         {
             if (File.Exists(path))
             {
-                var json = File.ReadAllText(path, Encoding.UTF8);
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var sr = new StreamReader(fs, Encoding.UTF8);
+                var json = sr.ReadToEnd();
                 var data = JsonSerializer.Deserialize<LootHistoryStore>(json, JsonOptions);
                 if (data != null)
                 {
@@ -739,9 +742,21 @@ public sealed class LootTracker
             Directory.CreateDirectory(dir);
 
         store.UpdatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var tmp = filePath + ".tmp";
+        var tmp = filePath + $".{Environment.ProcessId}.tmp";
         var json = JsonSerializer.Serialize(store, JsonOptions);
         File.WriteAllText(tmp, json, new UTF8Encoding(false));
-        File.Move(tmp, filePath, overwrite: true);
+
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                File.Move(tmp, filePath, overwrite: true);
+                return;
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                Thread.Sleep(60);
+            }
+        }
     }
 }

@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 using MediaBrush = System.Windows.Media.Brush;
 using MediaColor = System.Windows.Media.Color;
@@ -150,6 +151,8 @@ public partial class MainWindow : Window
     private string launchedSignature = string.Empty;
     private long popupShownAtUnix;
     private long snoozeUntilUnix;
+    private long lastTickUnix;
+    private long suspendedAtUnix;
     private List<SubViewItem> latestSubs = [];
 
     public MainWindow(bool startMinimized)
@@ -203,6 +206,8 @@ public partial class MainWindow : Window
         tickTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(startMinimized ? 10 : 1) };
         tickTimer.Tick += (_, _) => OnTick();
         tickTimer.Start();
+        lastTickUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
         AppendLog($"SubGuardManager {UpdateService.CurrentVersionTag} 已启动并开始后台监控。");
         RefreshSubmarinesAndEvaluate(forceRead: true);
@@ -429,8 +434,56 @@ public partial class MainWindow : Window
             trayIcon.Visible = config.ShowTrayIcon;
     }
 
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Suspend)
+        {
+            suspendedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            return;
+        }
+
+        if (e.Mode == PowerModes.Resume)
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var sleptSec = suspendedAtUnix > 0 ? Math.Max(0, nowUnix - suspendedAtUnix) : 0;
+                suspendedAtUnix = 0;
+                lastTickUnix = nowUnix;
+
+                if (popupShownAtUnix > 0 && sleptSec >= 60)
+                {
+                    popupShownAtUnix = nowUnix;
+                    AppendLog($"检测到系统从睡眠唤醒（休眠 {SubViewItem.FormatDuration(sleptSec)}），已重置归航自动冷启动倒计时。");
+                }
+                else
+                {
+                    AppendLog("检测到系统从睡眠唤醒，正在立即检查潜水艇状态...");
+                }
+
+                RefreshSubmarinesAndEvaluate(forceRead: true);
+            });
+        }
+    }
+
     private void OnTick()
     {
+        var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        // 兜底适配 Modern Standby (S0ix) 未派发 PowerModes.Resume 时的系统唤醒墙钟跳变
+        if (lastTickUnix > 0 && nowUnix - lastTickUnix > 90)
+        {
+            var jumpSec = nowUnix - lastTickUnix;
+            if (popupShownAtUnix > 0)
+            {
+                popupShownAtUnix = nowUnix;
+                AppendLog($"检测到系统休眠唤醒（时间间隔 {SubViewItem.FormatDuration(jumpSec)}），已重置归航自动冷启动倒计时。");
+            }
+            lastTickUnix = nowUnix;
+            RefreshSubmarinesAndEvaluate(forceRead: true);
+            return;
+        }
+
+        lastTickUnix = nowUnix;
         RefreshSubmarinesAndEvaluate(forceRead: false);
     }
 
@@ -547,10 +600,20 @@ public partial class MainWindow : Window
         var sig = SubDataReader.BuildReadySignature(readySubs);
         if (sig != activeSignature)
         {
+            // 若弹窗已在显示/倒计时中，只是第 2/3/4 艘艇陆续归航，则静默更新列表，不重复响风铃也不重置已开始的 30 分钟倒计时
+            var wasAlreadyCounting = popupShownAtUnix > 0
+                && !string.IsNullOrEmpty(activeSignature)
+                && activeSignature != dismissedSignature
+                && activeSignature != launchedSignature
+                && snoozeUntilUnix <= nowUnix;
+
             activeSignature = sig;
-            popupShownAtUnix = 0;
-            if (sig != dismissedSignature)
-                snoozeUntilUnix = 0;
+            if (!wasAlreadyCounting)
+            {
+                popupShownAtUnix = 0;
+                if (sig != dismissedSignature)
+                    snoozeUntilUnix = 0;
+            }
         }
 
         if (sig == dismissedSignature || sig == launchedSignature)
@@ -606,7 +669,7 @@ public partial class MainWindow : Window
                 launchedSignature = sig;
                 popupWindow?.HideSafely();
                 AppendLog($"归航提醒已满 {config.AutoLaunchTimeoutMinutes} 分钟未操作，正在自动冷启动收艇...");
-                _ = TriggerColdStartAsync($"归航超时 {config.AutoLaunchTimeoutMinutes} 分钟自动触发");
+                _ = TriggerColdStartAsync($"归航超时 {config.AutoLaunchTimeoutMinutes} 分钟自动触发", sig);
             }
         }
     }
@@ -631,12 +694,23 @@ public partial class MainWindow : Window
         pop.UpdateContent(title, body, countdown, config.SnoozeMinutes);
     }
 
-    private async Task TriggerColdStartAsync(string reason)
+    private async Task TriggerColdStartAsync(string reason, string? triggerSig = null)
     {
         AppendLog($"开始冷启动（原因：{reason}）...");
         var result = await ColdStarter.RunAsync(config, msg => Dispatcher.Invoke(() => AppendLog(msg)));
         if (!result.Success)
+        {
             AppendLog($"冷启动未完成：{result.Message}");
+            if (!result.ShouldSuppressRetry && !string.IsNullOrEmpty(triggerSig) && launchedSignature == triggerSig)
+            {
+                // 临时失败（如断网/登录超时/风控）不永久锁死本轮，改为延后重试，避免一直不再提醒
+                var retryMins = Math.Clamp(config.SnoozeMinutes, 5, 720);
+                launchedSignature = string.Empty;
+                popupShownAtUnix = 0;
+                snoozeUntilUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + retryMins * 60L;
+                AppendLog($"已自动延后 {retryMins} 分钟后重新提醒，避免因本次冷启动失败导致漏收。");
+            }
+        }
     }
 
     private void ShowTestPopup()
@@ -663,8 +737,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        launchedSignature = activeSignature;
-        _ = TriggerColdStartAsync("用户点击右下角弹窗立即收艇");
+        var sig = activeSignature;
+        launchedSignature = sig;
+        _ = TriggerColdStartAsync("用户点击右下角弹窗立即收艇", sig);
     }
 
     private void OnPopupSnoozeRequested()
@@ -1307,6 +1382,7 @@ public partial class MainWindow : Window
     private void ExitApplication()
     {
         allowRealClose = true;
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         tickTimer.Stop();
         savedToastTimer.Stop();
         trimTimer.Stop();

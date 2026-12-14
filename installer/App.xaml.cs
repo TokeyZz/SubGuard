@@ -125,7 +125,10 @@ public partial class App : Application
             }
 
             if (!replaced)
+            {
+                try { File.Delete(stagedExe); } catch { }
                 throw lastEx ?? new IOException("无法替换目标 SubGuardManager.exe。");
+            }
 
             var ver = Assembly.GetExecutingAssembly().GetName().Version;
             AppendManagerLog($"[自动更新] 已成功覆盖升级至 v{ver}，正在重启 SubGuardManager...");

@@ -6,6 +6,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -13,6 +14,11 @@ using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 using MediaBrush = System.Windows.Media.Brush;
 using MediaColor = System.Windows.Media.Color;
+using WpfPoint = System.Windows.Point;
+using Line = System.Windows.Shapes.Line;
+using Ellipse = System.Windows.Shapes.Ellipse;
+using Polyline = System.Windows.Shapes.Polyline;
+using Polygon = System.Windows.Shapes.Polygon;
 
 namespace SubGuardManager;
 
@@ -82,17 +88,21 @@ public sealed class EarningsItemRowVm
     public string TotalText { get; init; } = string.Empty;
 }
 
-public sealed class EarningsVoyageRowVm
+public sealed class EarningsSessionRowVm
 {
+    public string IndexLabel { get; init; } = string.Empty;
     public string TimeText { get; init; } = string.Empty;
-    public string SubTitle { get; init; } = string.Empty;
-    public string Route { get; init; } = string.Empty;
-    public Visibility RouteVisibility => string.IsNullOrEmpty(Route) ? Visibility.Collapsed : Visibility.Visible;
-    public Visibility ExternalBadgeVisibility { get; init; } = Visibility.Collapsed;
-    public string ItemsSummary { get; init; } = string.Empty;
+    public string SubCountText { get; init; } = string.Empty;
     public string TotalText { get; init; } = string.Empty;
     public MediaBrush TotalBrush { get; init; } = System.Windows.Media.Brushes.Gold;
-    public string SplitText { get; init; } = string.Empty;
+    public string PrevDeltaText { get; init; } = "—";
+    public MediaBrush PrevDeltaFg { get; init; } = System.Windows.Media.Brushes.Gray;
+    public MediaBrush PrevBadgeBg { get; init; } = System.Windows.Media.Brushes.Transparent;
+    public string AvgDeltaText { get; init; } = "—";
+    public MediaBrush AvgDeltaFg { get; init; } = System.Windows.Media.Brushes.Gray;
+    public MediaBrush AvgBadgeBg { get; init; } = System.Windows.Media.Brushes.Transparent;
+    public Visibility ExternalBadgeVisibility { get; init; } = Visibility.Collapsed;
+    public string SubBreakdownText { get; init; } = string.Empty;
 }
 
 public partial class MainWindow : Window
@@ -124,6 +134,17 @@ public partial class MainWindow : Window
     private static readonly MediaBrush BrushErrBorder = Freeze(MediaColor.FromRgb(125, 48, 58));
     private static readonly MediaBrush BrushGoldText = Freeze(MediaColor.FromRgb(245, 195, 106));
     private static readonly MediaBrush BrushExternalText = Freeze(MediaColor.FromRgb(245, 174, 82));
+    private static readonly MediaBrush BrushDeltaUpBg = Freeze(MediaColor.FromRgb(23, 56, 40));
+    private static readonly MediaBrush BrushDeltaUpFg = Freeze(MediaColor.FromRgb(92, 230, 150));
+    private static readonly MediaBrush BrushDeltaDownBg = Freeze(MediaColor.FromRgb(62, 31, 35));
+    private static readonly MediaBrush BrushDeltaDownFg = Freeze(MediaColor.FromRgb(245, 134, 120));
+    private static readonly MediaBrush BrushDeltaFlatBg = Freeze(MediaColor.FromRgb(28, 35, 50));
+    private static readonly MediaBrush BrushDeltaFlatFg = Freeze(MediaColor.FromRgb(140, 154, 179));
+    private static readonly MediaBrush BrushChartGrid = Freeze(MediaColor.FromRgb(32, 41, 60));
+    private static readonly MediaBrush BrushChartAxisText = Freeze(MediaColor.FromRgb(126, 141, 168));
+    private static readonly MediaBrush BrushChartAvgLine = Freeze(MediaColor.FromRgb(88, 166, 255));
+    private static readonly MediaBrush BrushChartBelowDot = Freeze(MediaColor.FromRgb(240, 138, 93));
+    private static readonly MediaBrush BrushChartAboveDot = Freeze(MediaColor.FromRgb(74, 214, 141));
     private static readonly MediaBrush BrushOkBadgeBg = Freeze(MediaColor.FromRgb(26, 56, 40));
     private static readonly MediaBrush BrushMbBadgeBg = Freeze(MediaColor.FromRgb(24, 48, 72));
     private static readonly MediaBrush BrushMbBadgeFg = Freeze(MediaColor.FromRgb(105, 192, 255));
@@ -137,7 +158,8 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<DoctorItemViewModel> doctorItems = [];
     private readonly ObservableCollection<EarningsSubRowVm> earningsSubRows = [];
     private readonly ObservableCollection<EarningsItemRowVm> earningsTopItems = [];
-    private readonly ObservableCollection<EarningsVoyageRowVm> earningsVoyages = [];
+    private readonly ObservableCollection<EarningsSessionRowVm> earningsSessions = [];
+    private LootDashboardReport? lastEarningsReport;
     private readonly DispatcherTimer tickTimer;
     private readonly DispatcherTimer savedToastTimer;
     private readonly DispatcherTimer trimTimer;
@@ -170,7 +192,7 @@ public partial class MainWindow : Window
         DoctorItemsControl.ItemsSource = doctorItems;
         EarningsSubList.ItemsSource = earningsSubRows;
         EarningsTopItemsList.ItemsSource = earningsTopItems;
-        EarningsVoyagesList.ItemsSource = earningsVoyages;
+        EarningsSessionsList.ItemsSource = earningsSessions;
 
         config = ConfigStore.Load();
         ConfigStore.Save(config);
@@ -258,7 +280,9 @@ public partial class MainWindow : Window
             subCards.Clear();
             earningsSubRows.Clear();
             earningsTopItems.Clear();
-            earningsVoyages.Clear();
+            earningsSessions.Clear();
+            EarningsChartCanvas?.Children.Clear();
+            lastEarningsReport = null;
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
             GC.WaitForPendingFinalizers();
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
@@ -827,45 +851,160 @@ public partial class MainWindow : Window
             RefreshEarningsView(forceReload: true);
     }
 
-    private int? GetSelectedEarningsRangeDays()
+    private int? GetSelectedChartScopeSessions()
     {
-        if (RangeTodayBtn?.IsChecked == true) return 0;
-        if (Range7dBtn?.IsChecked == true) return 7;
-        if (Range30dBtn?.IsChecked == true) return 30;
+        if (Chart10Btn?.IsChecked == true) return 10;
+        if (Chart20Btn?.IsChecked == true) return 20;
         return null;
+    }
+
+    private static (string Text, MediaBrush Fg, MediaBrush Bg) FormatDeltaBadge(long? deltaGil, double? deltaPct, string emptyText = "首次基准")
+    {
+        if (!deltaGil.HasValue)
+            return (emptyText, BrushDeltaFlatFg, BrushDeltaFlatBg);
+
+        var d = deltaGil.Value;
+        var sign = d > 0 ? "+" : (d < 0 ? "-" : "");
+        var arrow = d > 0 ? "↑ " : (d < 0 ? "↓ " : "");
+        var absShort = LootService.FormatShortAxisGil(Math.Abs(d));
+        var pctStr = deltaPct.HasValue ? $" ({(deltaPct.Value >= 0 ? "+" : "")}{deltaPct.Value:F1}%)" : string.Empty;
+        var label = $"{arrow}{sign}{absShort}{pctStr}";
+
+        if (d > 0) return (label, BrushDeltaUpFg, BrushDeltaUpBg);
+        if (d < 0) return (label, BrushDeltaDownFg, BrushDeltaDownBg);
+        return ("持平 (0%)", BrushDeltaFlatFg, BrushDeltaFlatBg);
     }
 
     private void RefreshEarningsView(bool forceReload)
     {
-        var report = LootService.BuildReport(GetSelectedEarningsRangeDays(), forceReload);
+        // 统一全景展示全部数据，曲线视野仅控制坐标横轴显示最近 N 次
+        var report = LootService.BuildReport(lastSessions: null, forceReload: forceReload);
+        lastEarningsReport = report;
+
+        EarningsScopeSummaryText.Text = report.ExternalSessionCount > 0
+            ? $"共 {report.SessionCount} 次有效收艇 · {report.ExternalSessionCount} 次外部已收"
+            : $"共 {report.SessionCount} 次收艇（{report.VoyageCount} 艘次）";
 
         KpiTotalGil.Text = LootService.FormatGil(report.TotalGil);
-        var extSuffix = report.ExternalVoyageCount > 0 ? $" · +{report.ExternalVoyageCount} 外部" : string.Empty;
-        KpiTotalSub.Text = report.VoyageCount > 0
-            ? $"{LootService.FormatWanHint(report.TotalGil)} · {report.VoyageCount} 趟{extSuffix}（均 {report.AvgPerVoyageGil:N0}）"
-            : (report.ExternalVoyageCount > 0 ? $"本机 0 趟 · {report.ExternalVoyageCount} 趟他人/外部已收" : "暂无记录");
+        KpiTotalSub.Text = report.SessionCount > 0
+            ? $"{LootService.FormatWanHint(report.TotalGil)} · {report.SessionCount} 次（{report.VoyageCount} 艘次）"
+            : (report.ExternalVoyageCount > 0 ? $"本机 0 次 · {report.ExternalVoyageCount} 艘他人/外部已收" : "暂无记录");
 
-        KpiNpcGil.Text = LootService.FormatGil(report.NpcTotalGil);
+        if (report.LatestSession != null)
+        {
+            var latest = report.LatestSession;
+            KpiLatestGil.Text = LootService.FormatGil(latest.TotalGil);
+            if (latest.DeltaFromRecentAvgPct.HasValue)
+            {
+                var pct = latest.DeltaFromRecentAvgPct.Value;
+                var arrow = pct >= 0 ? "↑" : "↓";
+                var prevStr = latest.DeltaFromPrevPct.HasValue
+                    ? $" · 较上次 {(latest.DeltaFromPrevPct.Value >= 0 ? "+" : "")}{latest.DeltaFromPrevPct.Value:F1}%"
+                    : string.Empty;
+                KpiLatestSub.Text = $"{arrow} 较近5次 {(pct >= 0 ? "+" : "")}{pct:F1}%{prevStr}";
+                KpiLatestSub.Foreground = pct >= 0 ? BrushDeltaUpFg : BrushDeltaDownFg;
+            }
+            else
+            {
+                var dt = DateTimeOffset.FromUnixTimeSeconds(latest.StartedAtUnix).ToLocalTime().ToString("MM-dd HH:mm");
+                KpiLatestSub.Text = $"#{latest.SessionIndex} · {dt}（首次记录）";
+                KpiLatestSub.Foreground = BrushDeltaFlatFg;
+            }
+        }
+        else
+        {
+            KpiLatestGil.Text = "0 Gil";
+            KpiLatestSub.Text = "暂无收艇记录";
+            KpiLatestSub.Foreground = BrushDeltaFlatFg;
+        }
+
+        KpiAvgSessionGil.Text = LootService.FormatGil(report.AvgPerSessionGil);
         var npcPct = report.TotalGil > 0 ? (double)report.NpcTotalGil / report.TotalGil * 100.0 : 0.0;
-        KpiNpcSub.Text = report.TotalGil > 0
-            ? $"占比 {npcPct:F1}%（沉船首饰等）"
-            : "沉船首饰等固定回收";
+        KpiAvgSessionSub.Text = report.VoyageCount > 0
+            ? $"单艘均 {report.AvgPerVoyageGil:N0} · NPC {npcPct:F0}% / 板子 {100.0 - npcPct:F0}%"
+            : "单艘均值 0 Gil";
 
-        KpiMarketGil.Text = LootService.FormatGil(report.MarketTotalGil);
-        KpiMarketSub.Text = report.UnpricedMarketItems > 0
-            ? $"另有 {report.UnpricedMarketItems} 项待查板子价"
-            : "Universalis 实时市价";
+        if (report.BestSession != null)
+        {
+            KpiBestGil.Text = LootService.FormatGil(report.BestSession.TotalGil);
+            var bestDt = DateTimeOffset.FromUnixTimeSeconds(report.BestSession.StartedAtUnix).ToLocalTime().ToString("MM-dd");
+            var worstStr = report.WorstSession != null ? $"最低 {LootService.FormatShortAxisGil(report.WorstSession.TotalGil)}" : string.Empty;
+            KpiBestSub.Text = $"{worstStr} · 最高在 #{report.BestSession.SessionIndex} ({bestDt})";
+        }
+        else
+        {
+            KpiBestGil.Text = "0 Gil";
+            KpiBestSub.Text = "最低 0 Gil";
+        }
 
-        KpiDailyGil.Text = LootService.FormatGil(report.AvgPerDayGil);
-        KpiDailySub.Text = report.TodayExternalVoyages > 0
-            ? $"今日 {report.TodayGil:N0} Gil（{report.TodayVoyages} 趟 · {report.TodayExternalVoyages} 外部）"
-            : $"今日 {report.TodayGil:N0} Gil（{report.TodayVoyages} 趟）";
-
-        var hasAnyRecord = report.VoyageCount > 0 || report.ExternalVoyageCount > 0;
+        var hasAnyRecord = report.Sessions.Count > 0;
         EmptyEarningsCard.Visibility = hasAnyRecord ? Visibility.Collapsed : Visibility.Visible;
+        EarningsChartCard.Visibility = hasAnyRecord ? Visibility.Visible : Visibility.Collapsed;
+        EarningsSessionsCard.Visibility = hasAnyRecord ? Visibility.Visible : Visibility.Collapsed;
         EarningsAnalyticsGrid.Visibility = hasAnyRecord ? Visibility.Visible : Visibility.Collapsed;
-        EarningsVoyagesCard.Visibility = hasAnyRecord ? Visibility.Visible : Visibility.Collapsed;
 
+        // 填充每次收艇变化对比表格（倒序：最新一轮置顶）
+        earningsSessions.Clear();
+        EarningsSessionsHeader.Text = report.ExternalSessionCount > 0
+            ? $"每次收艇收益与变化对比表（共 {report.Sessions.Count} 次，含 {report.ExternalSessionCount} 次外部已收）"
+            : $"每次收艇收益与变化对比表（共 {report.Sessions.Count} 次）";
+
+        foreach (var s in report.Sessions.AsEnumerable().Reverse().Take(60))
+        {
+            var dt = DateTimeOffset.FromUnixTimeSeconds(s.StartedAtUnix).ToLocalTime().ToString("MM-dd HH:mm");
+            if (s.IsPureExternal)
+            {
+                var subNames = string.Join("、", s.Voyages.Select(v => v.SubmarineName));
+                earningsSessions.Add(new EarningsSessionRowVm
+                {
+                    IndexLabel = $"#{s.SessionIndex}",
+                    TimeText = dt,
+                    SubCountText = $"{s.ExternalSubCount} 艘",
+                    TotalText = "外部已收",
+                    TotalBrush = BrushExternalText,
+                    PrevDeltaText = "不计对比",
+                    PrevDeltaFg = BrushDeltaFlatFg,
+                    PrevBadgeBg = BrushDeltaFlatBg,
+                    AvgDeltaText = "不计均线",
+                    AvgDeltaFg = BrushDeltaFlatFg,
+                    AvgBadgeBg = BrushDeltaFlatBg,
+                    ExternalBadgeVisibility = Visibility.Visible,
+                    SubBreakdownText = $"{subNames} 由他人或外部设备提前收取并重派，本机未捕获产物"
+                });
+            }
+            else
+            {
+                var (prevText, prevFg, prevBg) = FormatDeltaBadge(s.DeltaFromPrevGil, s.DeltaFromPrevPct, "首次记录");
+                var (avgText, avgFg, avgBg) = FormatDeltaBadge(s.DeltaFromRecentAvgGil, s.DeltaFromRecentAvgPct, "首次基准");
+
+                var perSubParts = s.Voyages.Select(v =>
+                    v.CollectedExternally
+                        ? $"{v.SubmarineName}(外部已收)"
+                        : $"{v.SubmarineName} {v.TotalGil:N0}");
+                var splitNote = s.MarketTotalGil > 0
+                    ? $"  |  NPC {s.NpcTotalGil:N0} · 板子 {s.MarketTotalGil:N0}"
+                    : string.Empty;
+
+                earningsSessions.Add(new EarningsSessionRowVm
+                {
+                    IndexLabel = $"#{s.SessionIndex}",
+                    TimeText = dt,
+                    SubCountText = s.ExternalSubCount > 0 ? $"{s.LocalSubCount}+{s.ExternalSubCount}外" : $"{s.LocalSubCount} 艘",
+                    TotalText = LootService.FormatGil(s.TotalGil),
+                    TotalBrush = BrushGoldText,
+                    PrevDeltaText = prevText,
+                    PrevDeltaFg = prevFg,
+                    PrevBadgeBg = prevBg,
+                    AvgDeltaText = avgText,
+                    AvgDeltaFg = avgFg,
+                    AvgBadgeBg = avgBg,
+                    ExternalBadgeVisibility = s.ExternalSubCount > 0 ? Visibility.Visible : Visibility.Collapsed,
+                    SubBreakdownText = string.Join(" · ", perSubParts) + splitNote
+                });
+            }
+        }
+
+        // 填充底部各艇表现
         earningsSubRows.Clear();
         foreach (var s in report.BySubmarine)
         {
@@ -879,6 +1018,7 @@ public partial class MainWindow : Window
             });
         }
 
+        // 填充底部高价值产物 Top 榜
         earningsTopItems.Clear();
         foreach (var item in report.TopItems)
         {
@@ -894,59 +1034,290 @@ public partial class MainWindow : Window
             });
         }
 
-        earningsVoyages.Clear();
-        var shown = report.FilteredVoyages.Take(40).ToList();
-        var totalRecords = report.VoyageCount + report.ExternalVoyageCount;
-        EarningsVoyagesHeader.Text = report.ExternalVoyageCount > 0
-            ? $"最近收艇流水（显示 {shown.Count} / 共 {totalRecords} 趟，含 {report.ExternalVoyageCount} 趟外部已收）"
-            : $"最近收艇流水（显示 {shown.Count} / 共 {totalRecords} 趟）";
-        foreach (var v in shown)
+        RenderEarningsChart();
+    }
+
+    private void ChartScope_Changed(object sender, RoutedEventArgs e)
+    {
+        if (isInitializingUi || EarningsChartCanvas == null) return;
+        RenderEarningsChart();
+    }
+
+    private void EarningsChartCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (NavEarnings?.IsChecked == true)
+            RenderEarningsChart();
+    }
+
+    private void RenderEarningsChart()
+    {
+        if (EarningsChartCanvas == null)
+            return;
+
+        EarningsChartCanvas.Children.Clear();
+        var report = lastEarningsReport;
+        if (report == null || report.Sessions.Count == 0)
+            return;
+
+        var width = EarningsChartCanvas.ActualWidth;
+        var height = EarningsChartCanvas.ActualHeight;
+        if (width < 120 || height < 80)
+            return;
+
+        var scope = GetSelectedChartScopeSessions();
+        var points = scope.HasValue && report.Sessions.Count > scope.Value
+            ? report.Sessions.Skip(report.Sessions.Count - scope.Value).ToList()
+            : report.Sessions;
+
+        var effectivePoints = points.Where(p => !p.IsPureExternal).ToList();
+        var rawMax = effectivePoints.Count > 0 ? effectivePoints.Max(p => p.TotalGil) : 100_000L;
+        if (rawMax <= 0) rawMax = 100_000L;
+        var yMax = ComputeNiceAxisMax(rawMax);
+        var avgGil = effectivePoints.Count > 0 ? (long)Math.Round(effectivePoints.Average(p => (double)p.TotalGil)) : 0L;
+
+        const double padLeft = 56;
+        const double padRight = 24;
+        const double padTop = 24;
+        const double padBottom = 38;
+        var plotW = Math.Max(40, width - padLeft - padRight);
+        var plotH = Math.Max(40, height - padTop - padBottom);
+
+        double MapY(long val) => padTop + plotH * (1.0 - Math.Clamp((double)val / yMax, 0.0, 1.0));
+        double MapX(int idx) => points.Count == 1
+            ? padLeft + plotW / 2.0
+            : padLeft + plotW * idx / (points.Count - 1);
+
+        // 1. 水平网格线与左侧 Y 轴刻度（4 档）
+        const int gridSteps = 4;
+        for (var i = 0; i <= gridSteps; i++)
         {
-            var dt = DateTimeOffset.FromUnixTimeSeconds(v.RecordedAtUnix).ToLocalTime().ToString("MM-dd HH:mm");
-            if (v.CollectedExternally)
+            var val = yMax * i / gridSteps;
+            var y = MapY(val);
+            var line = new Line
             {
-                var oldRet = v.ReturnTimeUnix > 0
-                    ? DateTimeOffset.FromUnixTimeSeconds(v.ReturnTimeUnix).ToLocalTime().ToString("MM-dd HH:mm")
-                    : "未知";
-                earningsVoyages.Add(new EarningsVoyageRowVm
+                X1 = padLeft,
+                X2 = padLeft + plotW,
+                Y1 = y,
+                Y2 = y,
+                Stroke = BrushChartGrid,
+                StrokeThickness = i == 0 ? 1.2 : 1.0,
+                StrokeDashArray = i == 0 ? null : new DoubleCollection { 3, 3 }
+            };
+            EarningsChartCanvas.Children.Add(line);
+
+            var lbl = new TextBlock
+            {
+                Text = LootService.FormatShortAxisGil(val),
+                FontSize = 10.5,
+                Foreground = BrushChartAxisText,
+                Width = padLeft - 8,
+                TextAlignment = TextAlignment.Right
+            };
+            Canvas.SetLeft(lbl, 0);
+            Canvas.SetTop(lbl, y - 7);
+            EarningsChartCanvas.Children.Add(lbl);
+        }
+
+        // 2. 平均基准虚线
+        if (avgGil > 0)
+        {
+            var avgY = MapY(avgGil);
+            var avgLine = new Line
+            {
+                X1 = padLeft,
+                X2 = padLeft + plotW,
+                Y1 = avgY,
+                Y2 = avgY,
+                Stroke = BrushChartAvgLine,
+                StrokeThickness = 1.2,
+                Opacity = 0.75,
+                StrokeDashArray = new DoubleCollection { 5, 4 }
+            };
+            EarningsChartCanvas.Children.Add(avgLine);
+
+            var avgBadge = new Border
+            {
+                Background = Freeze(MediaColor.FromArgb(215, 21, 34, 54)),
+                BorderBrush = Freeze(MediaColor.FromRgb(56, 108, 173)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(6, 1, 6, 1),
+                Child = new TextBlock
                 {
-                    TimeText = dt,
-                    SubTitle = v.SubmarineName,
-                    Route = string.Empty,
-                    ExternalBadgeVisibility = Visibility.Visible,
-                    ItemsSummary = $"原归航 {oldRet} · 由他人或外部设备提前收取并重派，本机未捕获产物",
-                    TotalText = "外部已收",
-                    TotalBrush = BrushExternalText,
-                    SplitText = "不计入均趟收益"
-                });
+                    Text = $"均线 {LootService.FormatShortAxisGil(avgGil)}",
+                    FontSize = 10,
+                    Foreground = BrushMbBadgeFg,
+                    FontWeight = FontWeights.SemiBold
+                }
+            };
+            Canvas.SetRight(avgBadge, padRight + 2);
+            Canvas.SetTop(avgBadge, Math.Max(4, avgY - 19));
+            EarningsChartCanvas.Children.Add(avgBadge);
+        }
+
+        // 3. 折线与底部暖金渐变面积（仅连接有效收艇点）
+        var lineCoords = new List<(int Idx, CollectSessionSummary Session, WpfPoint Pt)>();
+        for (var i = 0; i < points.Count; i++)
+        {
+            var s = points[i];
+            var pt = new WpfPoint(MapX(i), s.IsPureExternal ? MapY(0) : MapY(s.TotalGil));
+            if (!s.IsPureExternal)
+                lineCoords.Add((i, s, pt));
+        }
+
+        if (lineCoords.Count >= 2)
+        {
+            var areaPts = new PointCollection();
+            areaPts.Add(new WpfPoint(lineCoords[0].Pt.X, padTop + plotH));
+            foreach (var c in lineCoords)
+                areaPts.Add(c.Pt);
+            areaPts.Add(new WpfPoint(lineCoords[^1].Pt.X, padTop + plotH));
+
+            var areaBrush = new LinearGradientBrush(
+                MediaColor.FromArgb(72, 245, 195, 106),
+                MediaColor.FromArgb(4, 245, 195, 106),
+                new WpfPoint(0, 0),
+                new WpfPoint(0, 1));
+            areaBrush.Freeze();
+
+            var area = new Polygon
+            {
+                Points = areaPts,
+                Fill = areaBrush
+            };
+            EarningsChartCanvas.Children.Add(area);
+
+            var poly = new Polyline
+            {
+                Points = new PointCollection(lineCoords.Select(c => c.Pt)),
+                Stroke = BrushGoldText,
+                StrokeThickness = 2.4,
+                StrokeLineJoin = PenLineJoin.Round
+            };
+            EarningsChartCanvas.Children.Add(poly);
+        }
+
+        // 4. X 轴标签与数据圆点（带悬停详细对比 Tooltip）
+        var maxLabels = Math.Max(2, (int)(plotW / 56));
+        var labelStep = Math.Max(1, (int)Math.Ceiling((double)points.Count / maxLabels));
+        var showPointValueLabels = points.Count <= 14;
+
+        for (var i = 0; i < points.Count; i++)
+        {
+            var s = points[i];
+            var x = MapX(i);
+            var y = s.IsPureExternal ? padTop + plotH - 6 : MapY(s.TotalGil);
+            var dt = DateTimeOffset.FromUnixTimeSeconds(s.StartedAtUnix).ToLocalTime();
+
+            if (i % labelStep == 0 || i == points.Count - 1)
+            {
+                var xLbl = new TextBlock
+                {
+                    Text = $"#{s.SessionIndex}\n{dt:MM-dd}",
+                    FontSize = 10,
+                    Foreground = BrushChartAxisText,
+                    TextAlignment = TextAlignment.Center,
+                    Width = 44
+                };
+                Canvas.SetLeft(xLbl, Math.Clamp(x - 22, 0, width - 44));
+                Canvas.SetTop(xLbl, padTop + plotH + 5);
+                EarningsChartCanvas.Children.Add(xLbl);
+            }
+
+            // 数值直标（点数不多时直接显示在节点上方）
+            if (showPointValueLabels)
+            {
+                var valLbl = new TextBlock
+                {
+                    Text = s.IsPureExternal ? "外部" : LootService.FormatShortAxisGil(s.TotalGil),
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = s.IsPureExternal ? BrushExternalText : (s.TotalGil >= avgGil ? BrushChartAboveDot : BrushChartBelowDot),
+                    TextAlignment = TextAlignment.Center,
+                    Width = 52
+                };
+                Canvas.SetLeft(valLbl, Math.Clamp(x - 26, padLeft, width - 54));
+                Canvas.SetTop(valLbl, Math.Max(2, y - 20));
+                EarningsChartCanvas.Children.Add(valLbl);
+            }
+
+            // 发光外圈 + 实心节点
+            var dotBrush = s.IsPureExternal
+                ? BrushExternalText
+                : (s.TotalGil >= avgGil ? BrushChartAboveDot : BrushChartBelowDot);
+
+            var halo = new Ellipse
+            {
+                Width = 14,
+                Height = 14,
+                Fill = dotBrush,
+                Opacity = 0.22,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(halo, x - 7);
+            Canvas.SetTop(halo, y - 7);
+            EarningsChartCanvas.Children.Add(halo);
+
+            var dot = new Ellipse
+            {
+                Width = 8,
+                Height = 8,
+                Fill = s.IsPureExternal ? Freeze(MediaColor.FromRgb(17, 21, 32)) : dotBrush,
+                Stroke = s.IsPureExternal ? BrushExternalText : Freeze(MediaColor.FromRgb(17, 21, 32)),
+                StrokeThickness = 2,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(dot, x - 4);
+            Canvas.SetTop(dot, y - 4);
+            EarningsChartCanvas.Children.Add(dot);
+
+            // 18x18 透明交互热区用于 Tooltip
+            var tipSb = new StringBuilder();
+            tipSb.AppendLine($"第 #{s.SessionIndex} 次收艇 · {dt:yyyy-MM-dd HH:mm}");
+            if (s.IsPureExternal)
+            {
+                tipSb.Append("状态：他人/外部已收（本机未捕获产物）");
             }
             else
             {
-                var itemsSummary = string.Join("、", v.Items.Select(i =>
-                    $"{i.ItemName}{(i.IsHq ? "(HQ)" : "")}×{i.Count}({(i.PriceSource == "MB" ? "板" : "店")})"));
-                var split = v.MarketTotalGil > 0
-                    ? $"NPC {v.NpcTotalGil:N0} · 板子 {v.MarketTotalGil:N0}"
-                    : "纯 NPC 卖店";
-
-                earningsVoyages.Add(new EarningsVoyageRowVm
+                tipSb.AppendLine($"本次收益：{s.TotalGil:N0} Gil（{s.LocalSubCount} 艘）");
+                if (s.DeltaFromPrevGil.HasValue)
                 {
-                    TimeText = dt,
-                    SubTitle = v.SubmarineName,
-                    Route = v.Route,
-                    ExternalBadgeVisibility = Visibility.Collapsed,
-                    ItemsSummary = itemsSummary,
-                    TotalText = $"+{v.TotalGil:N0} Gil",
-                    TotalBrush = BrushGoldText,
-                    SplitText = split
-                });
+                    var (pTxt, _, _) = FormatDeltaBadge(s.DeltaFromPrevGil, s.DeltaFromPrevPct);
+                    tipSb.AppendLine($"较上次：{pTxt}");
+                }
+                if (s.DeltaFromRecentAvgGil.HasValue)
+                {
+                    var (aTxt, _, _) = FormatDeltaBadge(s.DeltaFromRecentAvgGil, s.DeltaFromRecentAvgPct);
+                    tipSb.AppendLine($"较近 5 次均值：{aTxt}");
+                }
+                tipSb.Append(string.Join(" · ", s.Voyages.Select(v => v.CollectedExternally ? $"{v.SubmarineName}(外部)" : $"{v.SubmarineName} {v.TotalGil:N0}")));
             }
+
+            var hit = new Ellipse
+            {
+                Width = 18,
+                Height = 18,
+                Fill = System.Windows.Media.Brushes.Transparent,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = tipSb.ToString().TrimEnd()
+            };
+            Canvas.SetLeft(hit, x - 9);
+            Canvas.SetTop(hit, y - 9);
+            EarningsChartCanvas.Children.Add(hit);
         }
     }
 
-    private void EarningsRange_Changed(object sender, RoutedEventArgs e)
+    private static long ComputeNiceAxisMax(long rawMax)
     {
-        if (isInitializingUi || PageEarnings == null) return;
-        RefreshEarningsView(forceReload: false);
+        var padded = (long)Math.Ceiling(rawMax * 1.15);
+        long[] steps = [10_000, 20_000, 50_000, 100_000, 200_000, 250_000, 500_000, 1_000_000, 2_000_000, 5_000_000];
+        foreach (var step in steps)
+        {
+            if (padded <= step * 4)
+                return ((padded + step - 1) / step) * step;
+        }
+        return ((padded + 999_999) / 1_000_000) * 1_000_000;
     }
 
     private void ReloadEarnings_Click(object sender, RoutedEventArgs e)
@@ -971,9 +1342,7 @@ public partial class MainWindow : Window
 
         try
         {
-            var rangeDays = GetSelectedEarningsRangeDays();
-            var queryDays = rangeDays is > 0 ? rangeDays.Value : (rangeDays == 0 ? 1 : 0);
-            var (_, _, msg) = await LootService.RefreshMarketPricesAsync(config.UniversalisWorld, queryDays);
+            var (_, _, msg) = await LootService.RefreshMarketPricesAsync(config.UniversalisWorld, recentDays: 30);
             EarningsPriceStatusText.Text = msg;
             AppendLog($"[收益统计] {msg}");
             RefreshEarningsView(forceReload: true);

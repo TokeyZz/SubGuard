@@ -99,22 +99,44 @@ public sealed record ItemEarningsSummary(
     string PriceSource,
     long TotalGil);
 
+public sealed class CollectSessionSummary
+{
+    public int SessionIndex { get; init; }
+    public long StartedAtUnix { get; init; }
+    public long EndedAtUnix { get; init; }
+    public int LocalSubCount { get; init; }
+    public int ExternalSubCount { get; init; }
+    public bool IsPureExternal => LocalSubCount == 0 && ExternalSubCount > 0;
+    public long TotalGil { get; init; }
+    public long NpcTotalGil { get; init; }
+    public long MarketTotalGil { get; init; }
+    public long? DeltaFromPrevGil { get; set; }
+    public double? DeltaFromPrevPct { get; set; }
+    public long? RecentAvgBaselineGil { get; set; }
+    public long? DeltaFromRecentAvgGil { get; set; }
+    public double? DeltaFromRecentAvgPct { get; set; }
+    public List<VoyageLootRecord> Voyages { get; init; } = [];
+}
+
 public sealed class LootDashboardReport
 {
+    public int SessionCount { get; init; }
+    public int ExternalSessionCount { get; init; }
+    public int TotalSessionCount => SessionCount + ExternalSessionCount;
     public int VoyageCount { get; init; }
     public int ExternalVoyageCount { get; init; }
     public long TotalGil { get; init; }
     public long NpcTotalGil { get; init; }
     public long MarketTotalGil { get; init; }
+    public long AvgPerSessionGil => SessionCount > 0 ? TotalGil / SessionCount : 0;
     public long AvgPerVoyageGil => VoyageCount > 0 ? TotalGil / VoyageCount : 0;
-    public long AvgPerDayGil { get; init; }
-    public long TodayGil { get; init; }
-    public int TodayVoyages { get; init; }
-    public int TodayExternalVoyages { get; init; }
     public int UnpricedMarketItems { get; init; }
+    public CollectSessionSummary? LatestSession { get; init; }
+    public CollectSessionSummary? BestSession { get; init; }
+    public CollectSessionSummary? WorstSession { get; init; }
+    public List<CollectSessionSummary> Sessions { get; init; } = [];
     public List<SubEarningsSummary> BySubmarine { get; init; } = [];
     public List<ItemEarningsSummary> TopItems { get; init; } = [];
-    public List<VoyageLootRecord> FilteredVoyages { get; init; } = [];
 }
 
 public static class LootService
@@ -208,54 +230,52 @@ public static class LootService
         SaveAtomic(new LootHistoryStore());
     }
 
-    public static LootDashboardReport BuildReport(int? lastDays, bool forceReload = false)
+    public static LootDashboardReport BuildReport(int? lastSessions = null, bool forceReload = false)
     {
         var store = Load(forceReload);
-        var now = DateTimeOffset.Now;
-        var todayStartUnix = new DateTimeOffset(now.Year, now.Month, now.Day, 0, 0, 0, now.Offset).ToUnixTimeSeconds();
+        var orderedAsc = store.Voyages.OrderBy(v => v.RecordedAtUnix).ToList();
+        var allSessions = BuildSessions(orderedAsc);
 
-        long todayGil = 0;
-        var todayVoyages = 0;
-        var todayExternalVoyages = 0;
-        foreach (var v in store.Voyages)
+        // 基于全量历史按时间正序计算每次收艇「较上次」与「较此前最近 5 次均值」的涨跌对比
+        var prevEffective = new List<CollectSessionSummary>();
+        foreach (var s in allSessions)
         {
-            if (v.RecordedAtUnix >= todayStartUnix)
+            if (s.IsPureExternal)
+                continue;
+
+            if (prevEffective.Count > 0)
             {
-                if (v.CollectedExternally)
-                {
-                    todayExternalVoyages++;
-                }
-                else
-                {
-                    todayGil += v.TotalGil;
-                    todayVoyages++;
-                }
+                var prev = prevEffective[^1];
+                s.DeltaFromPrevGil = s.TotalGil - prev.TotalGil;
+                if (prev.TotalGil > 0)
+                    s.DeltaFromPrevPct = (double)(s.TotalGil - prev.TotalGil) / prev.TotalGil * 100.0;
+
+                var recentWindow = prevEffective.Skip(Math.Max(0, prevEffective.Count - 5)).ToList();
+                var baseAvg = (long)Math.Round(recentWindow.Average(x => (double)x.TotalGil));
+                s.RecentAvgBaselineGil = baseAvg;
+                s.DeltaFromRecentAvgGil = s.TotalGil - baseAvg;
+                if (baseAvg > 0)
+                    s.DeltaFromRecentAvgPct = (double)(s.TotalGil - baseAvg) / baseAvg * 100.0;
             }
+
+            prevEffective.Add(s);
         }
 
-        long cutoffUnix = 0;
-        if (lastDays.HasValue)
-        {
-            cutoffUnix = lastDays.Value == 0
-                ? todayStartUnix
-                : now.AddDays(-lastDays.Value).ToUnixTimeSeconds();
-        }
+        var scopedSessions = lastSessions.HasValue && lastSessions.Value > 0 && allSessions.Count > lastSessions.Value
+            ? allSessions.Skip(allSessions.Count - lastSessions.Value).ToList()
+            : allSessions;
 
-        var filtered = (cutoffUnix > 0
-            ? store.Voyages.Where(v => v.RecordedAtUnix >= cutoffUnix)
-            : store.Voyages)
-            .OrderByDescending(v => v.RecordedAtUnix)
-            .ToList();
-
-        var localFiltered = filtered.Where(v => !v.CollectedExternally).ToList();
-        var externalCount = filtered.Count - localFiltered.Count;
+        var scopedVoyages = scopedSessions.SelectMany(s => s.Voyages).ToList();
+        var localVoyages = scopedVoyages.Where(v => !v.CollectedExternally).ToList();
+        var externalVoyageCount = scopedVoyages.Count - localVoyages.Count;
+        var effectiveSessions = scopedSessions.Where(s => !s.IsPureExternal).ToList();
 
         long total = 0;
         long npc = 0;
         long mb = 0;
         var unpricedMb = 0;
 
-        foreach (var v in localFiltered)
+        foreach (var v in localVoyages)
         {
             total += v.TotalGil;
             npc += v.NpcTotalGil;
@@ -267,28 +287,11 @@ public static class LootService
             }
         }
 
-        long avgPerDay = 0;
-        if (localFiltered.Count > 0)
-        {
-            double days;
-            if (lastDays.HasValue && lastDays.Value > 0)
-            {
-                days = lastDays.Value;
-            }
-            else if (lastDays == 0)
-            {
-                days = 1.0;
-            }
-            else
-            {
-                var earliest = localFiltered.Min(v => v.RecordedAtUnix);
-                var spanDays = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - earliest) / 86400.0;
-                days = Math.Max(1.0, spanDays);
-            }
-            avgPerDay = (long)Math.Round(total / days);
-        }
+        var latest = effectiveSessions.LastOrDefault();
+        var best = effectiveSessions.OrderByDescending(s => s.TotalGil).FirstOrDefault();
+        var worst = effectiveSessions.OrderBy(s => s.TotalGil).FirstOrDefault();
 
-        var bySub = filtered
+        var bySub = scopedVoyages
             .GroupBy(v => $"{v.CharacterKey}:{v.SubmarineName}", StringComparer.Ordinal)
             .Select(g =>
             {
@@ -306,21 +309,21 @@ public static class LootService
             .ThenByDescending(x => x.ExternalCount)
             .ToList();
 
-        var topItems = localFiltered
+        var topItems = localVoyages
             .SelectMany(v => v.Items)
             .GroupBy(i => (i.ItemId, i.IsHq))
             .Select(g =>
             {
-                var latest = g.First();
+                var latestItem = g.Last();
                 var totalCnt = g.Sum(x => x.Count);
                 var totalVal = g.Sum(x => x.TotalGil);
                 return new ItemEarningsSummary(
-                    latest.ItemId,
-                    latest.ItemName,
-                    latest.IsHq,
+                    latestItem.ItemId,
+                    latestItem.ItemName,
+                    latestItem.IsHq,
                     totalCnt,
-                    latest.EffectiveUnitPrice,
-                    latest.PriceSource,
+                    latestItem.EffectiveUnitPrice,
+                    latestItem.PriceSource,
                     totalVal);
             })
             .OrderByDescending(x => x.TotalGil)
@@ -329,20 +332,80 @@ public static class LootService
 
         return new LootDashboardReport
         {
-            VoyageCount = localFiltered.Count,
-            ExternalVoyageCount = externalCount,
+            SessionCount = effectiveSessions.Count,
+            ExternalSessionCount = scopedSessions.Count - effectiveSessions.Count,
+            VoyageCount = localVoyages.Count,
+            ExternalVoyageCount = externalVoyageCount,
             TotalGil = total,
             NpcTotalGil = npc,
             MarketTotalGil = mb,
-            AvgPerDayGil = avgPerDay,
-            TodayGil = todayGil,
-            TodayVoyages = todayVoyages,
-            TodayExternalVoyages = todayExternalVoyages,
             UnpricedMarketItems = unpricedMb,
+            LatestSession = latest,
+            BestSession = best,
+            WorstSession = worst,
+            Sessions = scopedSessions,
             BySubmarine = bySub,
-            TopItems = topItems,
-            FilteredVoyages = filtered
+            TopItems = topItems
         };
+    }
+
+    private static List<CollectSessionSummary> BuildSessions(List<VoyageLootRecord> orderedAsc)
+    {
+        var groups = new List<List<VoyageLootRecord>>();
+        List<VoyageLootRecord>? cur = null;
+        HashSet<string>? curSlots = null;
+        long curEnd = 0;
+
+        foreach (var v in orderedAsc)
+        {
+            var slotKey = $"{v.CharacterKey}:{v.Slot}";
+            if (cur == null || (v.RecordedAtUnix - curEnd) > 1800 || curSlots!.Contains(slotKey))
+            {
+                cur = [v];
+                curSlots = new HashSet<string>(StringComparer.Ordinal) { slotKey };
+                curEnd = v.RecordedAtUnix;
+                groups.Add(cur);
+            }
+            else
+            {
+                cur.Add(v);
+                curSlots.Add(slotKey);
+                if (v.RecordedAtUnix > curEnd)
+                    curEnd = v.RecordedAtUnix;
+            }
+        }
+
+        var result = new List<CollectSessionSummary>(groups.Count);
+        for (var i = 0; i < groups.Count; i++)
+        {
+            var g = groups[i];
+            var local = g.Where(x => !x.CollectedExternally).ToList();
+            result.Add(new CollectSessionSummary
+            {
+                SessionIndex = i + 1,
+                StartedAtUnix = g.Min(x => x.RecordedAtUnix),
+                EndedAtUnix = g.Max(x => x.RecordedAtUnix),
+                LocalSubCount = local.Count,
+                ExternalSubCount = g.Count - local.Count,
+                TotalGil = local.Sum(x => x.TotalGil),
+                NpcTotalGil = local.Sum(x => x.NpcTotalGil),
+                MarketTotalGil = local.Sum(x => x.MarketTotalGil),
+                Voyages = g.OrderBy(x => x.Slot).ToList()
+            });
+        }
+        return result;
+    }
+
+    public static string FormatShortAxisGil(long gil)
+    {
+        if (gil >= 100_000_000) return $"{gil / 100_000_000.0:F1}亿";
+        if (gil >= 10_000)
+        {
+            var wan = gil / 10_000.0;
+            return wan >= 100 ? $"{wan:F0}万" : $"{wan:F1}万";
+        }
+        if (gil >= 1000) return $"{gil / 1000.0:F1}k";
+        return gil.ToString();
     }
 
     public static async Task<(bool Success, int UpdatedItems, string Message)> RefreshMarketPricesAsync(

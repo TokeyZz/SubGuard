@@ -389,16 +389,17 @@ public sealed class UiWindows
 
         ImGui.Separator();
 
-        // 时间范围筛选
-        string[] ranges = ["全部", "今天", "近 7 天", "近 30 天"];
-        int?[] rangeDays = [null, 0, 7, 30];
-        for (var i = 0; i < ranges.Length; i++)
+        // 统一全景视图：取消按日期细分，仅提供曲线视野缩放
+        string[] chartScopes = ["全部", "近 20 次", "近 10 次"];
+        int?[] chartScopeCounts = [null, 20, 10];
+        ImGui.TextDisabled("曲线视野：");
+        for (var i = 0; i < chartScopes.Length; i++)
         {
-            if (i > 0) ImGui.SameLine();
+            ImGui.SameLine();
             var active = earningsRangeIndex == i;
             if (active)
                 ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.18f, 0.52f, 0.34f, 1.0f));
-            if (ImGui.Button(ranges[i], new Vector2(68f, 26f)))
+            if (ImGui.Button(chartScopes[i], new Vector2(68f, 24f)))
                 earningsRangeIndex = i;
             if (active)
                 ImGui.PopStyleColor();
@@ -406,7 +407,7 @@ public sealed class UiWindows
 
         ImGui.SameLine();
         ImGui.BeginDisabled(plugin.Loot.IsRefreshingPrices);
-        if (ImGui.Button(plugin.Loot.IsRefreshingPrices ? "查价中..." : "刷新板子价", new Vector2(96f, 26f)))
+        if (ImGui.Button(plugin.Loot.IsRefreshingPrices ? "查价中..." : "刷新板子价", new Vector2(92f, 24f)))
         {
             _ = plugin.Loot.RefreshRecentMarketPricesAsync(recentDays: 30);
         }
@@ -417,24 +418,101 @@ public sealed class UiWindows
             ImGui.TextDisabled(plugin.Loot.LastPriceStatus);
         }
 
-        var stats = plugin.Loot.ComputeStats(rangeDays[earningsRangeIndex]);
+        var stats = plugin.Loot.ComputeStats(lastSessions: null);
 
         ImGui.Spacing();
-        var extSummary = stats.ExternalVoyageCount > 0 ? $" · 另 {stats.ExternalVoyageCount} 趟外部已收" : string.Empty;
+        var extSummary = stats.ExternalSessionCount > 0 ? $" · 另 {stats.ExternalSessionCount} 次外部已收" : string.Empty;
         ImGui.TextColored(new Vector4(1.0f, 0.85f, 0.35f, 1.0f),
-            $"等价总收益：{stats.TotalGil:N0} Gil（本机 {stats.VoyageCount} 趟{extSummary} · 均趟 {stats.AvgPerVoyageGil:N0} Gil · 日均 {stats.AvgPerDayGil:N0} Gil）");
-        ImGui.TextColored(new Vector4(0.55f, 0.88f, 0.65f, 1.0f),
-            $"  • NPC 卖店产值：{stats.NpcTotalGil:N0} Gil    |    Universalis 板子估值：{stats.MarketTotalGil:N0} Gil");
+            $"累计总收益：{stats.TotalGil:N0} Gil（共 {stats.SessionCount} 次收艇 / {stats.VoyageCount} 艘次{extSummary} · 每次均 {stats.AvgPerSessionGil:N0} Gil）");
 
-        if (stats.VoyageCount == 0 && stats.ExternalVoyageCount == 0)
+        if (stats.LatestSession != null)
+        {
+            var latest = stats.LatestSession;
+            var latestInfo = $"  • 最近一次 (#{latest.SessionIndex})：{latest.TotalGil:N0} Gil";
+            if (latest.DeltaFromPrevPct.HasValue)
+                latestInfo += $"  |  较上次 {(latest.DeltaFromPrevPct.Value >= 0 ? "+" : "")}{latest.DeltaFromPrevPct.Value:F1}%";
+            if (latest.DeltaFromRecentAvgPct.HasValue)
+                latestInfo += $"  |  较近5次均值 {(latest.DeltaFromRecentAvgPct.Value >= 0 ? "+" : "")}{latest.DeltaFromRecentAvgPct.Value:F1}%";
+            var latestColor = !latest.DeltaFromRecentAvgPct.HasValue
+                ? new Vector4(0.65f, 0.85f, 1.0f, 1.0f)
+                : (latest.DeltaFromRecentAvgPct.Value >= 0
+                    ? new Vector4(0.40f, 0.92f, 0.58f, 1.0f)
+                    : new Vector4(0.98f, 0.54f, 0.44f, 1.0f));
+            ImGui.TextColored(latestColor, latestInfo);
+        }
+
+        var bestText = stats.BestSession != null ? $"最高 {stats.BestSession.TotalGil:N0} (#{stats.BestSession.SessionIndex})" : "最高 0";
+        var worstText = stats.WorstSession != null ? $"最低 {stats.WorstSession.TotalGil:N0} (#{stats.WorstSession.SessionIndex})" : "最低 0";
+        ImGui.TextColored(new Vector4(0.62f, 0.78f, 0.95f, 1.0f),
+            $"  • NPC 卖店：{stats.NpcTotalGil:N0}  |  板子估值：{stats.MarketTotalGil:N0}  |  {bestText} / {worstText}");
+
+        if (stats.Sessions.Count == 0)
         {
             ImGui.Spacing();
-            ImGui.TextWrapped("当前时间范围内暂无产物记录。下次进入部队工房收取潜水艇时（无论手动还是 AutoRetainer 自动收艇），插件会自动捕获产物并同步到桌面端 SubGuardManager。");
+            ImGui.TextWrapped("暂无产物记录。下次进入部队工房收取潜水艇时（无论手动还是 AutoRetainer 自动收艇），插件会自动捕获产物并生成按次数走势曲线与变化对比表。");
             return;
         }
 
+        // 核心模块 1：原生 ImGui 每次收艇收益走势坐标曲线图
         ImGui.Spacing();
-        if (ImGui.CollapsingHeader($"各潜水艇收益表现 ({stats.BySubmarine.Count})###SubEarningsBySub", ImGuiTreeNodeFlags.DefaultOpen))
+        var scopeIdx = Math.Clamp(earningsRangeIndex, 0, chartScopeCounts.Length - 1);
+        DrawImGuiEarningsChart(stats, chartScopeCounts[scopeIdx]);
+
+        // 核心模块 2：每次收艇收益与变化对比表格（倒序：最新在最上）
+        ImGui.Spacing();
+        if (ImGui.CollapsingHeader($"每次收艇收益与变化对比表（共 {stats.Sessions.Count} 次）###SubEarningsSessions", ImGuiTreeNodeFlags.DefaultOpen))
+        {
+            if (ImGui.BeginTable("SessionCompareTable", 6, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
+            {
+                ImGui.TableSetupColumn("次序", ImGuiTableColumnFlags.WidthFixed, 40f);
+                ImGui.TableSetupColumn("时间", ImGuiTableColumnFlags.WidthFixed, 92f);
+                ImGui.TableSetupColumn("艘数", ImGuiTableColumnFlags.WidthFixed, 56f);
+                ImGui.TableSetupColumn("本次收益", ImGuiTableColumnFlags.WidthStretch, 1.0f);
+                ImGui.TableSetupColumn("较上次", ImGuiTableColumnFlags.WidthStretch, 1.05f);
+                ImGui.TableSetupColumn("较近5次均值", ImGuiTableColumnFlags.WidthStretch, 1.05f);
+                ImGui.TableHeadersRow();
+
+                foreach (var s in stats.Sessions.AsEnumerable().Reverse().Take(50))
+                {
+                    ImGui.TableNextRow();
+                    var dt = DateTimeOffset.FromUnixTimeSeconds(s.StartedAtUnix).ToLocalTime().ToString("MM-dd HH:mm");
+
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted($"#{s.SessionIndex}");
+
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted(dt);
+
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted(s.IsPureExternal ? $"{s.ExternalSubCount}外" : (s.ExternalSubCount > 0 ? $"{s.LocalSubCount}+{s.ExternalSubCount}外" : $"{s.LocalSubCount}艘"));
+
+                    ImGui.TableNextColumn();
+                    if (s.IsPureExternal)
+                        ImGui.TextColored(new Vector4(1.0f, 0.68f, 0.25f, 1.0f), "[他人/外部已收]");
+                    else
+                        ImGui.TextColored(new Vector4(1.0f, 0.85f, 0.35f, 1.0f), $"{s.TotalGil:N0} Gil");
+
+                    if (ImGui.IsItemHovered())
+                    {
+                        var lines = s.Voyages.Select(v => v.CollectedExternally
+                            ? $"• {v.SubmarineName}：[他人/外部已收]"
+                            : $"• {v.SubmarineName} [{v.Route}]：{v.TotalGil:N0} Gil");
+                        ImGui.SetTooltip($"第 #{s.SessionIndex} 次 ({dt})\n{string.Join("\n", lines)}");
+                    }
+
+                    ImGui.TableNextColumn();
+                    DrawImGuiDeltaCell(s.IsPureExternal ? null : s.DeltaFromPrevGil, s.IsPureExternal ? null : s.DeltaFromPrevPct, s.IsPureExternal ? "不计对比" : "首次");
+
+                    ImGui.TableNextColumn();
+                    DrawImGuiDeltaCell(s.IsPureExternal ? null : s.DeltaFromRecentAvgGil, s.IsPureExternal ? null : s.DeltaFromRecentAvgPct, s.IsPureExternal ? "不计均线" : "首次基准");
+                }
+                ImGui.EndTable();
+            }
+        }
+
+        // 底部精简汇总：各艇累计表现 & 高价值产物 Top 榜（默认折叠保持一页清爽，随时可展开）
+        ImGui.Spacing();
+        if (ImGui.CollapsingHeader($"各潜水艇累计表现 ({stats.BySubmarine.Count})###SubEarningsBySub"))
         {
             if (ImGui.BeginTable("SubEarningsTable", 4, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
             {
@@ -461,7 +539,7 @@ public sealed class UiWindows
         }
 
         ImGui.Spacing();
-        if (ImGui.CollapsingHeader($"高价值产物汇总 (Top {stats.TopItems.Count})###SubEarningsTopItems", ImGuiTreeNodeFlags.DefaultOpen))
+        if (ImGui.CollapsingHeader($"高价值产物汇总 (Top {stats.TopItems.Count})###SubEarningsTopItems"))
         {
             if (ImGui.BeginTable("TopItemsTable", 5, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
             {
@@ -493,31 +571,6 @@ public sealed class UiWindows
         }
 
         ImGui.Spacing();
-        var voyages = plugin.Loot.GetVoyagesSnapshot();
-        if (ImGui.CollapsingHeader($"最近收艇流水（显示前 30 趟 / 共 {voyages.Count} 趟）###SubEarningsRecent"))
-        {
-            foreach (var v in voyages.Take(30))
-            {
-                var dt = DateTimeOffset.FromUnixTimeSeconds(v.RecordedAtUnix).ToLocalTime().ToString("MM-dd HH:mm");
-                if (v.CollectedExternally)
-                {
-                    var oldRet = v.ReturnTimeUnix > 0
-                        ? DateTimeOffset.FromUnixTimeSeconds(v.ReturnTimeUnix).ToLocalTime().ToString("MM-dd HH:mm")
-                        : "未知";
-                    ImGui.TextColored(new Vector4(1.0f, 0.68f, 0.25f, 1.0f), $"[{dt}] {v.SubmarineName}  [他人/外部已收]");
-                    ImGui.TextDisabled($"    原归航 {oldRet}，由他人或外部设备提前收取重派，本机未捕获产物（不计入均趟收益）");
-                }
-                else
-                {
-                    var routeTag = string.IsNullOrEmpty(v.Route) ? string.Empty : $" [{v.Route}]";
-                    var itemsText = string.Join("、", v.Items.Select(i => $"{i.ItemName}{(i.IsHq ? "(HQ)" : "")}×{i.Count}"));
-                    ImGui.TextColored(new Vector4(0.95f, 0.84f, 0.42f, 1.0f), $"[{dt}] {v.SubmarineName}{routeTag}  +{v.TotalGil:N0} Gil");
-                    ImGui.TextDisabled($"    {itemsText}");
-                }
-            }
-        }
-
-        ImGui.Spacing();
         ImGui.Separator();
         if (!confirmClearLoot)
         {
@@ -538,6 +591,187 @@ public sealed class UiWindows
                 confirmClearLoot = false;
         }
         ImGui.TextDisabled($"收益记录文件：{plugin.Loot.FilePath}");
+    }
+
+    private static void DrawImGuiDeltaCell(long? deltaGil, double? deltaPct, string emptyText)
+    {
+        if (!deltaGil.HasValue)
+        {
+            ImGui.TextDisabled(emptyText);
+            return;
+        }
+
+        var d = deltaGil.Value;
+        var sign = d > 0 ? "+" : (d < 0 ? "-" : "");
+        var arrow = d > 0 ? "↑" : (d < 0 ? "↓" : "");
+        var pctStr = deltaPct.HasValue ? $" ({(deltaPct.Value >= 0 ? "+" : "")}{deltaPct.Value:F1}%)" : string.Empty;
+        var text = $"{arrow}{sign}{FormatShortGil(Math.Abs(d))}{pctStr}";
+        var color = d > 0
+            ? new Vector4(0.38f, 0.90f, 0.56f, 1.0f)
+            : (d < 0 ? new Vector4(0.96f, 0.52f, 0.44f, 1.0f) : new Vector4(0.65f, 0.72f, 0.82f, 1.0f));
+        ImGui.TextColored(color, text);
+    }
+
+    private static void DrawImGuiEarningsChart(LootSummaryStats stats, int? maxPoints)
+    {
+        var points = maxPoints.HasValue && stats.Sessions.Count > maxPoints.Value
+            ? stats.Sessions.Skip(stats.Sessions.Count - maxPoints.Value).ToList()
+            : stats.Sessions;
+        if (points.Count == 0)
+            return;
+
+        var availW = Math.Max(320f, ImGui.GetContentRegionAvail().X);
+        const float chartH = 185f;
+        var origin = ImGui.GetCursorScreenPos();
+        ImGui.InvisibleButton("##SubGuardEarningsChart", new Vector2(availW, chartH));
+        var hovered = ImGui.IsItemHovered();
+        var mouse = ImGui.GetIO().MousePos;
+
+        var dl = ImGui.GetWindowDrawList();
+        var bgCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.07f, 0.09f, 0.13f, 0.96f));
+        var borderCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.18f, 0.23f, 0.34f, 1.0f));
+        var gridCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.16f, 0.21f, 0.30f, 0.85f));
+        var axisTextCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.55f, 0.62f, 0.74f, 1.0f));
+        var avgLineCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.35f, 0.65f, 1.0f, 0.80f));
+        var lineCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.96f, 0.77f, 0.42f, 1.0f));
+        var aboveCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.29f, 0.84f, 0.55f, 1.0f));
+        var belowCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.94f, 0.54f, 0.36f, 1.0f));
+        var extCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.96f, 0.68f, 0.32f, 1.0f));
+
+        dl.AddRectFilled(origin, origin + new Vector2(availW, chartH), bgCol, 8f);
+        dl.AddRect(origin, origin + new Vector2(availW, chartH), borderCol, 8f);
+
+        const float padL = 54f;
+        const float padR = 16f;
+        const float padT = 18f;
+        const float padB = 28f;
+        var plotW = Math.Max(40f, availW - padL - padR);
+        var plotH = Math.Max(40f, chartH - padT - padB);
+
+        var eff = points.Where(p => !p.IsPureExternal).ToList();
+        var rawMax = eff.Count > 0 ? eff.Max(p => p.TotalGil) : 100_000L;
+        if (rawMax <= 0) rawMax = 100_000L;
+        var yMax = ComputeNiceMax(rawMax);
+        var avgGil = eff.Count > 0 ? (long)Math.Round(eff.Average(p => (double)p.TotalGil)) : 0L;
+
+        float MapY(long v) => origin.Y + padT + plotH * (1f - Math.Clamp((float)v / yMax, 0f, 1f));
+        float MapX(int i) => points.Count == 1
+            ? origin.X + padL + plotW * 0.5f
+            : origin.X + padL + plotW * i / (points.Count - 1);
+
+        // 水平网格线 & Y 轴刻度
+        for (var i = 0; i <= 4; i++)
+        {
+            var val = yMax * i / 4;
+            var y = MapY(val);
+            dl.AddLine(new Vector2(origin.X + padL, y), new Vector2(origin.X + padL + plotW, y), gridCol, 1f);
+            dl.AddText(new Vector2(origin.X + 6f, y - 7f), axisTextCol, FormatShortGil(val));
+        }
+
+        // 平均基准线
+        if (avgGil > 0)
+        {
+            var ay = MapY(avgGil);
+            for (var x = origin.X + padL; x < origin.X + padL + plotW; x += 10f)
+            {
+                var x2 = Math.Min(x + 5f, origin.X + padL + plotW);
+                dl.AddLine(new Vector2(x, ay), new Vector2(x2, ay), avgLineCol, 1.3f);
+            }
+            dl.AddText(new Vector2(origin.X + padL + plotW - 76f, Math.Max(origin.Y + 3f, ay - 15f)), avgLineCol, $"均 {FormatShortGil(avgGil)}");
+        }
+
+        // 折线（仅连接有效收艇点）
+        Vector2? prevPt = null;
+        for (var i = 0; i < points.Count; i++)
+        {
+            var s = points[i];
+            if (s.IsPureExternal) continue;
+            var pt = new Vector2(MapX(i), MapY(s.TotalGil));
+            if (prevPt.HasValue)
+                dl.AddLine(prevPt.Value, pt, lineCol, 2.2f);
+            prevPt = pt;
+        }
+
+        // 节点圆点 + X 轴标签 + 悬停探测
+        var labelStep = Math.Max(1, (int)Math.Ceiling(points.Count / Math.Max(2f, plotW / 58f)));
+        CollectSessionSummary? hoveredSession = null;
+        var bestDist = 16f;
+
+        for (var i = 0; i < points.Count; i++)
+        {
+            var s = points[i];
+            var x = MapX(i);
+            var y = s.IsPureExternal ? origin.Y + padT + plotH - 5f : MapY(s.TotalGil);
+            var col = s.IsPureExternal ? extCol : (s.TotalGil >= avgGil ? aboveCol : belowCol);
+
+            if (s.IsPureExternal)
+                dl.AddCircle(new Vector2(x, y), 4.5f, col, 12, 1.8f);
+            else
+                dl.AddCircleFilled(new Vector2(x, y), 4.2f, col, 12);
+
+            if (i % labelStep == 0 || i == points.Count - 1)
+            {
+                var dt = DateTimeOffset.FromUnixTimeSeconds(s.StartedAtUnix).ToLocalTime().ToString("MM-dd");
+                dl.AddText(new Vector2(Math.Clamp(x - 20f, origin.X + padL - 8f, origin.X + availW - 48f), origin.Y + padT + plotH + 6f), axisTextCol, $"#{s.SessionIndex} {dt}");
+            }
+
+            if (hovered)
+            {
+                var dist = Vector2.Distance(mouse, new Vector2(x, y));
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    hoveredSession = s;
+                }
+            }
+        }
+
+        if (hoveredSession != null)
+        {
+            var s = hoveredSession;
+            var dt = DateTimeOffset.FromUnixTimeSeconds(s.StartedAtUnix).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+            ImGui.BeginTooltip();
+            ImGui.TextColored(new Vector4(1.0f, 0.85f, 0.35f, 1.0f), $"第 #{s.SessionIndex} 次收艇 · {dt}");
+            if (s.IsPureExternal)
+            {
+                ImGui.TextColored(new Vector4(1.0f, 0.68f, 0.25f, 1.0f), "他人/外部已收（本机未捕获产物）");
+            }
+            else
+            {
+                ImGui.TextUnformatted($"本次收益：{s.TotalGil:N0} Gil（{s.LocalSubCount} 艘）");
+                if (s.DeltaFromPrevPct.HasValue && s.DeltaFromPrevGil.HasValue)
+                    ImGui.TextUnformatted($"较上次：{(s.DeltaFromPrevGil.Value >= 0 ? "+" : "")}{s.DeltaFromPrevGil.Value:N0} Gil ({(s.DeltaFromPrevPct.Value >= 0 ? "+" : "")}{s.DeltaFromPrevPct.Value:F1}%)");
+                if (s.DeltaFromRecentAvgPct.HasValue && s.DeltaFromRecentAvgGil.HasValue)
+                    ImGui.TextUnformatted($"较近 5 次均值：{(s.DeltaFromRecentAvgGil.Value >= 0 ? "+" : "")}{s.DeltaFromRecentAvgGil.Value:N0} Gil ({(s.DeltaFromRecentAvgPct.Value >= 0 ? "+" : "")}{s.DeltaFromRecentAvgPct.Value:F1}%)");
+                foreach (var v in s.Voyages)
+                    ImGui.TextDisabled(v.CollectedExternally ? $"  • {v.SubmarineName}：[外部已收]" : $"  • {v.SubmarineName} [{v.Route}]：{v.TotalGil:N0} Gil");
+            }
+            ImGui.EndTooltip();
+        }
+    }
+
+    private static string FormatShortGil(long gil)
+    {
+        if (gil >= 100_000_000) return $"{gil / 100_000_000.0:F1}亿";
+        if (gil >= 10_000)
+        {
+            var wan = gil / 10_000.0;
+            return wan >= 100 ? $"{wan:F0}万" : $"{wan:F1}万";
+        }
+        if (gil >= 1000) return $"{gil / 1000.0:F1}k";
+        return gil.ToString();
+    }
+
+    private static long ComputeNiceMax(long rawMax)
+    {
+        var padded = (long)Math.Ceiling(rawMax * 1.15);
+        long[] steps = [10_000, 20_000, 50_000, 100_000, 200_000, 250_000, 500_000, 1_000_000, 2_000_000, 5_000_000];
+        foreach (var step in steps)
+        {
+            if (padded <= step * 4)
+                return ((padded + step - 1) / step) * step;
+        }
+        return ((padded + 999_999) / 1_000_000) * 1_000_000;
     }
 
     private void DrawGuideTab()

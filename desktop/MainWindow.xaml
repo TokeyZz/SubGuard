@@ -545,63 +545,63 @@
                             </Border>
                         </StackPanel>
 
-                        <!-- PAGE 1.5: 收益统计 -->
+                        <!-- PAGE 1.5: 收益统计（统一全景：坐标曲线 + 按次数变化对比表） -->
                         <StackPanel x:Name="PageEarnings" Visibility="Collapsed">
-                            <!-- 顶部筛选与查价控制栏 -->
-                            <Border Style="{StaticResource SettingCard}" Padding="16,12">
+                            <!-- 顶部统一工具栏（取消按日期细分，仅保留查价与曲线视野控制） -->
+                            <Border Style="{StaticResource SettingCard}" Padding="16,11">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <RadioButton x:Name="RangeAllBtn" GroupName="EarningsRange" Content="全部" IsChecked="True" Checked="EarningsRange_Changed" Style="{StaticResource NavTab}" Padding="12,6" Margin="0,0,4,0" />
-                                        <RadioButton x:Name="RangeTodayBtn" GroupName="EarningsRange" Content="今天" Checked="EarningsRange_Changed" Style="{StaticResource NavTab}" Padding="12,6" Margin="0,0,4,0" />
-                                        <RadioButton x:Name="Range7dBtn" GroupName="EarningsRange" Content="近 7 天" Checked="EarningsRange_Changed" Style="{StaticResource NavTab}" Padding="12,6" Margin="0,0,4,0" />
-                                        <RadioButton x:Name="Range30dBtn" GroupName="EarningsRange" Content="近 30 天" Checked="EarningsRange_Changed" Style="{StaticResource NavTab}" Padding="12,6" Margin="0" />
+                                        <TextBlock Text="按收艇次数全景统计" FontSize="13.5" FontWeight="SemiBold" Foreground="#EFF4FC" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                        <Border Background="#1B2336" BorderBrush="#293550" BorderThickness="1" CornerRadius="6" Padding="8,2" VerticalAlignment="Center">
+                                            <TextBlock x:Name="EarningsScopeSummaryText" Text="共 0 次收艇" FontSize="11" Foreground="#8FA7CE" />
+                                        </Border>
                                     </StackPanel>
 
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Text="查价服:" VerticalAlignment="Center" FontSize="12" Foreground="#8895AE" Margin="0,0,6,0" />
-                                        <TextBox x:Name="UniversalisWorldBox" Width="104" Height="30" FontSize="12" Padding="8,4" Margin="0,0,8,0" ToolTip="Universalis 查价服务器/大区（留空=自动使用角色本服，如 龙巢神殿 或 莫古力）" />
-                                        <Button x:Name="RefreshMarketBtn" Content="↻ 刷新板子价" Style="{StaticResource PrimaryBtn}" Height="30" Padding="12,0" FontSize="12" Margin="0,0,6,0" Click="RefreshMarketPrices_Click" />
-                                        <Button Content="刷新" Style="{StaticResource SecondaryBtn}" Height="30" Padding="10,0" FontSize="12" Click="ReloadEarnings_Click" />
+                                        <TextBox x:Name="UniversalisWorldBox" Width="96" Height="30" FontSize="12" Padding="8,4" Margin="0,0,8,0" ToolTip="Universalis 查价服务器/大区（留空=自动使用角色本服，如 龙巢神殿 或 莫古力）" />
+                                        <Button x:Name="RefreshMarketBtn" Content="↻ 刷新板子价" Style="{StaticResource PrimaryBtn}" Height="30" Padding="11,0" FontSize="12" Margin="0,0,6,0" Click="RefreshMarketPrices_Click" />
+                                        <Button Content="刷新" Style="{StaticResource SecondaryBtn}" Height="30" Padding="10,0" FontSize="12" Margin="0,0,6,0" Click="ReloadEarnings_Click" />
+                                        <Button Content="清空" Style="{StaticResource SecondaryBtn}" Height="30" Padding="9,0" FontSize="11.5" Click="ClearEarnings_Click" ToolTip="清空全部收益历史记录" />
                                     </StackPanel>
                                 </Grid>
                             </Border>
 
                             <TextBlock x:Name="EarningsPriceStatusText" Text="" FontSize="11.5" Foreground="#8BA0BD" Margin="4,-6,0,10" Visibility="Collapsed" />
 
-                            <!-- 4 格核心 KPI 卡片 -->
+                            <!-- 4 格核心 KPI 卡片（全按收艇次数口径） -->
                             <UniformGrid Columns="4" Margin="0,0,-10,12">
                                 <Border Background="#181D29" BorderBrush="#3B3424" BorderThickness="1" CornerRadius="12" Padding="14,12" Margin="0,0,10,0">
                                     <StackPanel>
-                                        <TextBlock Text="等价总收益" FontSize="11.5" Foreground="#98A5BE" />
+                                        <TextBlock Text="累计总收益" FontSize="11.5" Foreground="#98A5BE" />
                                         <TextBlock x:Name="KpiTotalGil" Text="0 Gil" FontSize="18" FontWeight="Bold" Foreground="#F5C36A" Margin="0,6,0,2" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="KpiTotalSub" Text="共 0 趟 · 均趟 0" FontSize="11" Foreground="#7A87A0" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock x:Name="KpiTotalSub" Text="共 0 次收艇" FontSize="11" Foreground="#7A87A0" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                 </Border>
                                 <Border Background="#181D29" BorderBrush="#233B31" BorderThickness="1" CornerRadius="12" Padding="14,12" Margin="0,0,10,0">
                                     <StackPanel>
-                                        <TextBlock Text="NPC 卖店产值" FontSize="11.5" Foreground="#98A5BE" />
-                                        <TextBlock x:Name="KpiNpcGil" Text="0 Gil" FontSize="18" FontWeight="Bold" Foreground="#5FE093" Margin="0,6,0,2" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="KpiNpcSub" Text="沉船首饰等固定回收" FontSize="11" Foreground="#7A87A0" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="最近一次收艇" FontSize="11.5" Foreground="#98A5BE" />
+                                        <TextBlock x:Name="KpiLatestGil" Text="0 Gil" FontSize="18" FontWeight="Bold" Foreground="#5FE093" Margin="0,6,0,2" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock x:Name="KpiLatestSub" Text="暂无对比数据" FontSize="11" Foreground="#7A87A0" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                 </Border>
                                 <Border Background="#181D29" BorderBrush="#233349" BorderThickness="1" CornerRadius="12" Padding="14,12" Margin="0,0,10,0">
                                     <StackPanel>
-                                        <TextBlock Text="板子估值" FontSize="11.5" Foreground="#98A5BE" />
-                                        <TextBlock x:Name="KpiMarketGil" Text="0 Gil" FontSize="18" FontWeight="Bold" Foreground="#69C0FF" Margin="0,6,0,2" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="KpiMarketSub" Text="Universalis 实时市价" FontSize="11" Foreground="#7A87A0" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="每次平均收益" FontSize="11.5" Foreground="#98A5BE" />
+                                        <TextBlock x:Name="KpiAvgSessionGil" Text="0 Gil" FontSize="18" FontWeight="Bold" Foreground="#69C0FF" Margin="0,6,0,2" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock x:Name="KpiAvgSessionSub" Text="单艘均值 0 Gil" FontSize="11" Foreground="#7A87A0" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                 </Border>
                                 <Border Background="#181D29" BorderBrush="#312A47" BorderThickness="1" CornerRadius="12" Padding="14,12" Margin="0,0,10,0">
                                     <StackPanel>
-                                        <TextBlock Text="日均收益" FontSize="11.5" Foreground="#98A5BE" />
-                                        <TextBlock x:Name="KpiDailyGil" Text="0 Gil" FontSize="18" FontWeight="Bold" Foreground="#C4A6FF" Margin="0,6,0,2" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="KpiDailySub" Text="今日 0 Gil（0 趟）" FontSize="11" Foreground="#7A87A0" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="最高 / 最低一次" FontSize="11.5" Foreground="#98A5BE" />
+                                        <TextBlock x:Name="KpiBestGil" Text="0 Gil" FontSize="18" FontWeight="Bold" Foreground="#C4A6FF" Margin="0,6,0,2" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock x:Name="KpiBestSub" Text="最低 0 Gil" FontSize="11" Foreground="#7A87A0" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                 </Border>
                             </UniformGrid>
@@ -609,14 +609,120 @@
                             <!-- 空数据提示 -->
                             <Border x:Name="EmptyEarningsCard" Style="{StaticResource SettingCard}" Visibility="Collapsed">
                                 <StackPanel>
-                                    <TextBlock Text="当前时间范围内暂无潜水艇产物记录" FontSize="14.5" FontWeight="SemiBold" Foreground="#EFF4FC" Margin="0,0,0,6" />
-                                    <TextBlock Text="下次进入游戏内部队工房收取潜水艇时（无论手动收取还是 AutoRetainer 自动收艇），游戏内 SubGuard 插件会自动记录每次产物，沉船首饰等卖店品按 NPC 回收价精准折算、可交易材料自动查询 Universalis 板子价，并实时同步到此面板。"
+                                    <TextBlock Text="暂无潜水艇产物记录" FontSize="14.5" FontWeight="SemiBold" Foreground="#EFF4FC" Margin="0,0,0,6" />
+                                    <TextBlock Text="下次进入游戏内部队工房收取潜水艇时（无论手动收取还是 AutoRetainer 自动收艇），游戏内 SubGuard 插件会自动记录每次产物，沉船首饰等卖店品按 NPC 回收价精准折算、可交易材料自动查询 Universalis 板子价，并实时同步到此面板生成坐标曲线与变化对比表。"
                                                FontSize="12" Foreground="#8A97B0" LineHeight="20" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
 
-                            <!-- 双栏分析：各艇表现 + 高价值产物 Top 榜 -->
-                            <Grid x:Name="EarningsAnalyticsGrid" Margin="0,0,0,12">
+                            <!-- 核心模块 1：每次收艇收益走势坐标曲线图 -->
+                            <Border x:Name="EarningsChartCard" Style="{StaticResource SettingCard}" Padding="15,13" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,10">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="每次收艇收益走势曲线" FontSize="13.5" FontWeight="SemiBold" Foreground="#EFF4FC" VerticalAlignment="Center" Margin="0,0,14,0" />
+                                            <Ellipse Width="7" Height="7" Fill="#4AD68D" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                            <TextBlock Text="高于均线" FontSize="11" Foreground="#8C9AB3" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                            <Ellipse Width="7" Height="7" Fill="#F08A5D" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                            <TextBlock Text="低于均线" FontSize="11" Foreground="#8C9AB3" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                            <Rectangle Width="12" Height="2" Fill="#58A6FF" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                            <TextBlock Text="平均基准线" FontSize="11" Foreground="#8C9AB3" VerticalAlignment="Center" />
+                                        </StackPanel>
+
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <RadioButton x:Name="ChartAllBtn" GroupName="ChartScope" Content="全部" IsChecked="True" Checked="ChartScope_Changed" Style="{StaticResource NavTab}" Padding="9,4" FontSize="11.5" Margin="0,0,4,0" />
+                                            <RadioButton x:Name="Chart20Btn" GroupName="ChartScope" Content="近 20 次" Checked="ChartScope_Changed" Style="{StaticResource NavTab}" Padding="9,4" FontSize="11.5" Margin="0,0,4,0" />
+                                            <RadioButton x:Name="Chart10Btn" GroupName="ChartScope" Content="近 10 次" Checked="ChartScope_Changed" Style="{StaticResource NavTab}" Padding="9,4" FontSize="11.5" Margin="0" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Border Background="#111520" BorderBrush="#20283A" BorderThickness="1" CornerRadius="10" Padding="4">
+                                        <Canvas x:Name="EarningsChartCanvas" Height="220" ClipToBounds="True" SizeChanged="EarningsChartCanvas_SizeChanged" />
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 核心模块 2：每次收艇变化对比表格（按次数倒序） -->
+                            <Border x:Name="EarningsSessionsCard" Style="{StaticResource SettingCard}" Padding="15,13" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,10">
+                                        <TextBlock x:Name="EarningsSessionsHeader" Text="每次收艇收益与变化对比表" FontSize="13.5" FontWeight="SemiBold" Foreground="#EFF4FC" VerticalAlignment="Center" />
+                                        <TextBlock HorizontalAlignment="Right" Text="悬停曲线节点或查看下方表格，对比每次收艇与近 5 次均值差异" FontSize="11" Foreground="#73819C" VerticalAlignment="Center" />
+                                    </Grid>
+
+                                    <!-- 表头 -->
+                                    <Border Background="#151B29" BorderBrush="#232D42" BorderThickness="1" CornerRadius="7" Padding="11,7" Margin="0,0,0,6">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="52" />
+                                                <ColumnDefinition Width="106" />
+                                                <ColumnDefinition Width="68" />
+                                                <ColumnDefinition Width="118" />
+                                                <ColumnDefinition Width="1*" />
+                                                <ColumnDefinition Width="1*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="次序" FontSize="11.5" FontWeight="SemiBold" Foreground="#8FA0BE" />
+                                            <TextBlock Grid.Column="1" Text="收艇时间" FontSize="11.5" FontWeight="SemiBold" Foreground="#8FA0BE" />
+                                            <TextBlock Grid.Column="2" Text="艘数" FontSize="11.5" FontWeight="SemiBold" Foreground="#8FA0BE" />
+                                            <TextBlock Grid.Column="3" Text="本次收益" FontSize="11.5" FontWeight="SemiBold" Foreground="#8FA0BE" HorizontalAlignment="Right" Margin="0,0,12,0" />
+                                            <TextBlock Grid.Column="4" Text="较上次变化" FontSize="11.5" FontWeight="SemiBold" Foreground="#8FA0BE" HorizontalAlignment="Center" />
+                                            <TextBlock Grid.Column="5" Text="较近 5 次均值" FontSize="11.5" FontWeight="SemiBold" Foreground="#8FA0BE" HorizontalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+
+                                    <ItemsControl x:Name="EarningsSessionsList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#121621" BorderBrush="#21293B" BorderThickness="1" CornerRadius="8" Padding="11,8" Margin="0,0,0,6">
+                                                    <StackPanel>
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="52" />
+                                                                <ColumnDefinition Width="106" />
+                                                                <ColumnDefinition Width="68" />
+                                                                <ColumnDefinition Width="118" />
+                                                                <ColumnDefinition Width="1*" />
+                                                                <ColumnDefinition Width="1*" />
+                                                            </Grid.ColumnDefinitions>
+
+                                                            <Border Grid.Column="0" Background="#1D2538" CornerRadius="5" Padding="6,2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding IndexLabel}" FontSize="11.5" FontWeight="Bold" Foreground="#A5BEE6" />
+                                                            </Border>
+
+                                                            <TextBlock Grid.Column="1" Text="{Binding TimeText}" FontSize="12" Foreground="#D4DDF0" VerticalAlignment="Center" />
+
+                                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding SubCountText}" FontSize="12" Foreground="#9FB0CC" VerticalAlignment="Center" />
+                                                            </StackPanel>
+
+                                                            <TextBlock Grid.Column="3" Text="{Binding TotalText}" FontSize="13" FontWeight="Bold" Foreground="{Binding TotalBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0" />
+
+                                                            <Border Grid.Column="4" Background="{Binding PrevBadgeBg}" CornerRadius="5" Padding="7,2" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding PrevDeltaText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding PrevDeltaFg}" />
+                                                            </Border>
+
+                                                            <Border Grid.Column="5" Background="{Binding AvgBadgeBg}" CornerRadius="5" Padding="7,2" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding AvgDeltaText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding AvgDeltaFg}" />
+                                                            </Border>
+                                                        </Grid>
+
+                                                        <!-- 逐艇拆解小字 + 外部已收标记 -->
+                                                        <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                                                            <Border Background="#3D2E16" BorderBrush="#7A5A24" BorderThickness="1" CornerRadius="4" Padding="6,1" Margin="0,0,7,0" Visibility="{Binding ExternalBadgeVisibility}" VerticalAlignment="Center">
+                                                                <TextBlock Text="他人/外部已收" FontSize="10" Foreground="#F5C36A" FontWeight="SemiBold" />
+                                                            </Border>
+                                                            <TextBlock Text="{Binding SubBreakdownText}" FontSize="11" Foreground="#7F8EA9" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 底部双栏汇总：各艇表现 + 高价值产物 Top 榜 -->
+                            <Grid x:Name="EarningsAnalyticsGrid">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="1*" />
                                     <ColumnDefinition Width="12" />
@@ -625,7 +731,7 @@
 
                                 <Border Grid.Column="0" Style="{StaticResource SettingCard}" Margin="0" Padding="15,13">
                                     <StackPanel>
-                                        <TextBlock Text="各潜水艇表现" FontSize="13.5" FontWeight="SemiBold" Foreground="#EFF4FC" Margin="0,0,0,10" />
+                                        <TextBlock Text="各潜水艇累计表现" FontSize="13.5" FontWeight="SemiBold" Foreground="#EFF4FC" Margin="0,0,0,10" />
                                         <ItemsControl x:Name="EarningsSubList">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
@@ -680,47 +786,6 @@
                                     </StackPanel>
                                 </Border>
                             </Grid>
-
-                            <!-- 最近收艇流水 -->
-                            <Border x:Name="EarningsVoyagesCard" Style="{StaticResource SettingCard}" Padding="15,13">
-                                <StackPanel>
-                                    <Grid Margin="0,0,0,10">
-                                        <TextBlock x:Name="EarningsVoyagesHeader" Text="最近收艇流水" FontSize="13.5" FontWeight="SemiBold" Foreground="#EFF4FC" VerticalAlignment="Center" />
-                                        <Button HorizontalAlignment="Right" Content="清空记录" Style="{StaticResource SecondaryBtn}" Height="26" Padding="10,0" FontSize="11" Click="ClearEarnings_Click" />
-                                    </Grid>
-                                    <ItemsControl x:Name="EarningsVoyagesList">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Border Background="#121621" BorderBrush="#21293B" BorderThickness="1" CornerRadius="8" Padding="11,8" Margin="0,0,0,6">
-                                                    <Grid>
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <StackPanel Margin="0,0,12,0">
-                                                            <StackPanel Orientation="Horizontal">
-                                                                <TextBlock Text="{Binding TimeText}" FontSize="11.5" Foreground="#7C8AA6" VerticalAlignment="Center" Margin="0,0,8,0" />
-                                                                <TextBlock Text="{Binding SubTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="#EFF4FC" VerticalAlignment="Center" />
-                                                                <Border Background="#1E2B42" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" Visibility="{Binding RouteVisibility}">
-                                                                    <TextBlock Text="{Binding Route}" FontSize="10.5" Foreground="#7AC2FF" FontWeight="SemiBold" />
-                                                                </Border>
-                                                                <Border Background="#3D2E16" BorderBrush="#7A5A24" BorderThickness="1" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" Visibility="{Binding ExternalBadgeVisibility}">
-                                                                    <TextBlock Text="他人/外部已收" FontSize="10.5" Foreground="#F5C36A" FontWeight="SemiBold" />
-                                                                </Border>
-                                                            </StackPanel>
-                                                            <TextBlock Text="{Binding ItemsSummary}" FontSize="11.5" Foreground="#9CA9C2" Margin="0,3,0,0" TextWrapping="Wrap" />
-                                                        </StackPanel>
-                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                                            <TextBlock Text="{Binding TotalText}" FontSize="13" FontWeight="Bold" Foreground="{Binding TotalBrush}" HorizontalAlignment="Right" />
-                                                            <TextBlock Text="{Binding SplitText}" FontSize="10.5" Foreground="#7B88A1" HorizontalAlignment="Right" />
-                                                        </StackPanel>
-                                                    </Grid>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </StackPanel>
-                            </Border>
                         </StackPanel>
 
                         <!-- PAGE 2: 冷启动设置 -->

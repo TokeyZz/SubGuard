@@ -27,6 +27,8 @@ public sealed class SubCardModel : INotifyPropertyChanged
     private MediaBrush dotBrush = new SolidColorBrush(MediaColor.FromRgb(94, 181, 247));
     private MediaBrush statusBrush = new SolidColorBrush(MediaColor.FromRgb(220, 228, 242));
     private MediaBrush cardBorderBrush = new SolidColorBrush(MediaColor.FromRgb(37, 45, 63));
+    private Visibility externalBadgeVisibility = Visibility.Collapsed;
+    private string externalTooltip = string.Empty;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -39,6 +41,8 @@ public sealed class SubCardModel : INotifyPropertyChanged
     public MediaBrush DotBrush { get => dotBrush; set => SetField(ref dotBrush, value, nameof(DotBrush)); }
     public MediaBrush StatusBrush { get => statusBrush; set => SetField(ref statusBrush, value, nameof(StatusBrush)); }
     public MediaBrush CardBorderBrush { get => cardBorderBrush; set => SetField(ref cardBorderBrush, value, nameof(CardBorderBrush)); }
+    public Visibility ExternalBadgeVisibility { get => externalBadgeVisibility; set => SetField(ref externalBadgeVisibility, value, nameof(ExternalBadgeVisibility)); }
+    public string ExternalTooltip { get => externalTooltip; set => SetField(ref externalTooltip, value, nameof(ExternalTooltip)); }
 
     private void SetField<T>(ref T field, T value, string propName)
     {
@@ -84,8 +88,10 @@ public sealed class EarningsVoyageRowVm
     public string SubTitle { get; init; } = string.Empty;
     public string Route { get; init; } = string.Empty;
     public Visibility RouteVisibility => string.IsNullOrEmpty(Route) ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility ExternalBadgeVisibility { get; init; } = Visibility.Collapsed;
     public string ItemsSummary { get; init; } = string.Empty;
     public string TotalText { get; init; } = string.Empty;
+    public MediaBrush TotalBrush { get; init; } = System.Windows.Media.Brushes.Gold;
     public string SplitText { get; init; } = string.Empty;
 }
 
@@ -116,6 +122,8 @@ public partial class MainWindow : Window
     private static readonly MediaBrush BrushErrDot = Freeze(MediaColor.FromRgb(240, 96, 108));
     private static readonly MediaBrush BrushWarnBorder = Freeze(MediaColor.FromRgb(115, 86, 36));
     private static readonly MediaBrush BrushErrBorder = Freeze(MediaColor.FromRgb(125, 48, 58));
+    private static readonly MediaBrush BrushGoldText = Freeze(MediaColor.FromRgb(245, 195, 106));
+    private static readonly MediaBrush BrushExternalText = Freeze(MediaColor.FromRgb(245, 174, 82));
     private static readonly MediaBrush BrushOkBadgeBg = Freeze(MediaColor.FromRgb(26, 56, 40));
     private static readonly MediaBrush BrushMbBadgeBg = Freeze(MediaColor.FromRgb(24, 48, 72));
     private static readonly MediaBrush BrushMbBadgeFg = Freeze(MediaColor.FromRgb(105, 192, 255));
@@ -534,7 +542,9 @@ public partial class MainWindow : Window
                 card.ReturnTimeLabel = idle ? "待派遣" : $"预计 {s.ReturnTimeText}";
                 card.DotBrush = ready ? BrushReadyDot : (idle ? BrushIdleDot : BrushSailingDot);
                 card.StatusBrush = ready ? BrushReadyText : BrushSailingText;
-                card.CardBorderBrush = ready ? BrushReadyBorder : BrushDefaultBorder;
+                card.CardBorderBrush = ready ? BrushReadyBorder : (s.IsExternallyCollected ? BrushWarnBorder : BrushDefaultBorder);
+                card.ExternalBadgeVisibility = s.IsExternallyCollected ? Visibility.Visible : Visibility.Collapsed;
+                card.ExternalTooltip = s.ExternalBadgeTooltip;
             }
 
             EmptySubsCard.Visibility = subCards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -830,9 +840,10 @@ public partial class MainWindow : Window
         var report = LootService.BuildReport(GetSelectedEarningsRangeDays(), forceReload);
 
         KpiTotalGil.Text = LootService.FormatGil(report.TotalGil);
+        var extSuffix = report.ExternalVoyageCount > 0 ? $" · +{report.ExternalVoyageCount} 外部" : string.Empty;
         KpiTotalSub.Text = report.VoyageCount > 0
-            ? $"{LootService.FormatWanHint(report.TotalGil)} · {report.VoyageCount} 趟（均 {report.AvgPerVoyageGil:N0}）"
-            : "暂无记录";
+            ? $"{LootService.FormatWanHint(report.TotalGil)} · {report.VoyageCount} 趟{extSuffix}（均 {report.AvgPerVoyageGil:N0}）"
+            : (report.ExternalVoyageCount > 0 ? $"本机 0 趟 · {report.ExternalVoyageCount} 趟他人/外部已收" : "暂无记录");
 
         KpiNpcGil.Text = LootService.FormatGil(report.NpcTotalGil);
         var npcPct = report.TotalGil > 0 ? (double)report.NpcTotalGil / report.TotalGil * 100.0 : 0.0;
@@ -846,22 +857,25 @@ public partial class MainWindow : Window
             : "Universalis 实时市价";
 
         KpiDailyGil.Text = LootService.FormatGil(report.AvgPerDayGil);
-        KpiDailySub.Text = $"今日 {report.TodayGil:N0} Gil（{report.TodayVoyages} 趟）";
+        KpiDailySub.Text = report.TodayExternalVoyages > 0
+            ? $"今日 {report.TodayGil:N0} Gil（{report.TodayVoyages} 趟 · {report.TodayExternalVoyages} 外部）"
+            : $"今日 {report.TodayGil:N0} Gil（{report.TodayVoyages} 趟）";
 
-        var hasData = report.VoyageCount > 0;
-        EmptyEarningsCard.Visibility = hasData ? Visibility.Collapsed : Visibility.Visible;
-        EarningsAnalyticsGrid.Visibility = hasData ? Visibility.Visible : Visibility.Collapsed;
-        EarningsVoyagesCard.Visibility = hasData ? Visibility.Visible : Visibility.Collapsed;
+        var hasAnyRecord = report.VoyageCount > 0 || report.ExternalVoyageCount > 0;
+        EmptyEarningsCard.Visibility = hasAnyRecord ? Visibility.Collapsed : Visibility.Visible;
+        EarningsAnalyticsGrid.Visibility = hasAnyRecord ? Visibility.Visible : Visibility.Collapsed;
+        EarningsVoyagesCard.Visibility = hasAnyRecord ? Visibility.Visible : Visibility.Collapsed;
 
         earningsSubRows.Clear();
         foreach (var s in report.BySubmarine)
         {
+            var extNote = s.ExternalCount > 0 ? $" (+{s.ExternalCount}外部)" : string.Empty;
             earningsSubRows.Add(new EarningsSubRowVm
             {
                 Name = s.SubmarineName,
-                SubDetail = $"{s.CharacterDisplay} · {s.VoyageCount} 趟",
+                SubDetail = $"{s.CharacterDisplay} · {s.VoyageCount} 趟{extNote}",
                 TotalText = LootService.FormatGil(s.TotalGil),
-                AvgText = $"均趟 {s.AvgPerVoyageGil:N0}"
+                AvgText = s.VoyageCount > 0 ? $"均趟 {s.AvgPerVoyageGil:N0}" : "仅外部已收"
             });
         }
 
@@ -882,25 +896,50 @@ public partial class MainWindow : Window
 
         earningsVoyages.Clear();
         var shown = report.FilteredVoyages.Take(40).ToList();
-        EarningsVoyagesHeader.Text = $"最近收艇流水（显示 {shown.Count} / 共 {report.VoyageCount} 趟）";
+        var totalRecords = report.VoyageCount + report.ExternalVoyageCount;
+        EarningsVoyagesHeader.Text = report.ExternalVoyageCount > 0
+            ? $"最近收艇流水（显示 {shown.Count} / 共 {totalRecords} 趟，含 {report.ExternalVoyageCount} 趟外部已收）"
+            : $"最近收艇流水（显示 {shown.Count} / 共 {totalRecords} 趟）";
         foreach (var v in shown)
         {
             var dt = DateTimeOffset.FromUnixTimeSeconds(v.RecordedAtUnix).ToLocalTime().ToString("MM-dd HH:mm");
-            var itemsSummary = string.Join("、", v.Items.Select(i =>
-                $"{i.ItemName}{(i.IsHq ? "(HQ)" : "")}×{i.Count}({(i.PriceSource == "MB" ? "板" : "店")})"));
-            var split = v.MarketTotalGil > 0
-                ? $"NPC {v.NpcTotalGil:N0} · 板子 {v.MarketTotalGil:N0}"
-                : "纯 NPC 卖店";
-
-            earningsVoyages.Add(new EarningsVoyageRowVm
+            if (v.CollectedExternally)
             {
-                TimeText = dt,
-                SubTitle = v.SubmarineName,
-                Route = v.Route,
-                ItemsSummary = itemsSummary,
-                TotalText = $"+{v.TotalGil:N0} Gil",
-                SplitText = split
-            });
+                var oldRet = v.ReturnTimeUnix > 0
+                    ? DateTimeOffset.FromUnixTimeSeconds(v.ReturnTimeUnix).ToLocalTime().ToString("MM-dd HH:mm")
+                    : "未知";
+                earningsVoyages.Add(new EarningsVoyageRowVm
+                {
+                    TimeText = dt,
+                    SubTitle = v.SubmarineName,
+                    Route = string.Empty,
+                    ExternalBadgeVisibility = Visibility.Visible,
+                    ItemsSummary = $"原归航 {oldRet} · 由他人或外部设备提前收取并重派，本机未捕获产物",
+                    TotalText = "外部已收",
+                    TotalBrush = BrushExternalText,
+                    SplitText = "不计入均趟收益"
+                });
+            }
+            else
+            {
+                var itemsSummary = string.Join("、", v.Items.Select(i =>
+                    $"{i.ItemName}{(i.IsHq ? "(HQ)" : "")}×{i.Count}({(i.PriceSource == "MB" ? "板" : "店")})"));
+                var split = v.MarketTotalGil > 0
+                    ? $"NPC {v.NpcTotalGil:N0} · 板子 {v.MarketTotalGil:N0}"
+                    : "纯 NPC 卖店";
+
+                earningsVoyages.Add(new EarningsVoyageRowVm
+                {
+                    TimeText = dt,
+                    SubTitle = v.SubmarineName,
+                    Route = v.Route,
+                    ExternalBadgeVisibility = Visibility.Collapsed,
+                    ItemsSummary = itemsSummary,
+                    TotalText = $"+{v.TotalGil:N0} Gil",
+                    TotalBrush = BrushGoldText,
+                    SplitText = split
+                });
+            }
         }
     }
 

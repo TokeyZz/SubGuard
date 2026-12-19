@@ -14,6 +14,23 @@ public sealed class SubViewItem
     public string Name { get; init; } = string.Empty;
     public int Rank { get; init; }
     public long ReturnTime { get; init; }
+    public long ExternalCollectedReturnTime { get; init; }
+    public long ExternalCollectedDetectedAtUnix { get; init; }
+
+    public bool IsExternallyCollected => ExternalCollectedDetectedAtUnix > 0;
+
+    public string ExternalBadgeTooltip
+    {
+        get
+        {
+            if (!IsExternallyCollected) return string.Empty;
+            var oldRet = ExternalCollectedReturnTime > 0
+                ? DateTimeOffset.FromUnixTimeSeconds(ExternalCollectedReturnTime).ToLocalTime().ToString("MM-dd HH:mm")
+                : "未知";
+            var detAt = DateTimeOffset.FromUnixTimeSeconds(ExternalCollectedDetectedAtUnix).ToLocalTime().ToString("MM-dd HH:mm");
+            return $"上次归航 ({oldRet}) 在外部/被他人提前收取并重派（于 {detAt} 进工房同步发现，本机未捕获该趟产物）";
+        }
+    }
 
     public bool IsReady(long nowUnix) => ReturnTime > 0 && ReturnTime <= nowUnix;
 
@@ -102,6 +119,8 @@ public static class SubDataReader
                                 var sName = s.TryGetProperty("Name", out var snEl) ? (snEl.GetString() ?? $"潜水艇 #{slot + 1}") : $"潜水艇 #{slot + 1}";
                                 var rank = s.TryGetProperty("Rank", out var rkEl) ? rkEl.GetInt32() : 0;
                                 var ret = s.TryGetProperty("ReturnTime", out var rtEl) ? rtEl.GetInt64() : 0;
+                                var extRet = s.TryGetProperty("ExternalCollectedReturnTime", out var erEl) ? erEl.GetInt64() : 0;
+                                var extDet = s.TryGetProperty("ExternalCollectedDetectedAtUnix", out var edEl) ? edEl.GetInt64() : 0;
                                 map[$"{charKey}:{slot}"] = new SubViewItem
                                 {
                                     CharacterKey = charKey,
@@ -109,7 +128,9 @@ public static class SubDataReader
                                     Slot = slot,
                                     Name = sName,
                                     Rank = rank,
-                                    ReturnTime = ret
+                                    ReturnTime = ret,
+                                    ExternalCollectedReturnTime = extRet,
+                                    ExternalCollectedDetectedAtUnix = extDet
                                 };
                             }
                         }
@@ -158,7 +179,9 @@ public static class SubDataReader
                                     Slot = slot,
                                     Name = sName,
                                     Rank = existing?.Rank ?? 0,
-                                    ReturnTime = ret
+                                    ReturnTime = ret,
+                                    ExternalCollectedReturnTime = existing?.ExternalCollectedReturnTime ?? 0,
+                                    ExternalCollectedDetectedAtUnix = existing?.ExternalCollectedDetectedAtUnix ?? 0
                                 };
                             }
                             slot++;

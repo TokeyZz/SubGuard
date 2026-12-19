@@ -13,3 +13,10 @@
   - `SubGuardManager.csproj` / `SubGuardSetup.csproj` 统一维护版本号（`v1.1.0.0`），`UpdateService` 优先走 GitHub Releases API 并在触发限流时自动回退无限制重定向解析。
   - 「托盘、更新与日志」页新增「自动检查桌面端更新」独立开关（关闭后完全不主动联网）、手动检查更新按钮、更新日志预览、下载进度条与「一键更新」。
   - `SubGuardManager-Setup.exe` 新增 `--silent --dir <目录> --wait-pid <PID>` 静默覆盖升级模式，下载校验通过后自动平滑替换原目录主程序并重启。
+
+## 3. 识别并标记“被他人 / 外部收过的潜水艇” ✅ 已完成（v1.3.0.0）
+- **目标**：当部队中其他人（或自己在其他设备/未开插件时）提前把已归航的潜水艇收走并重派后，本机再次进入工房同步时能够自动识别并打上醒目标记，避免收益统计中出现“收完了但没数据”的疑惑。
+- **已实现**：
+  - **自动判定**：`ScanWorkshopMemory()` 在对比前先同步扫描产物，若某槽位从「已过期的旧归航时间」直接跳变为「未来的新归航时间」，且本机 `loot_history.json` 中无对应旧 `VoyageKey` 记录、且 `AutoRetainer` 未在本机操作，自动判定为**他人/外部已收**；下一次本机正常收完后自动清除卡片标记。
+  - **数据记录与统计隔离**：在 `loot_history.json` 写入带 `CollectedExternally = true` 的记录（不计入均趟收益分母），并在 `state.json` 同步保存 `ExternalCollectedReturnTime` / `ExternalCollectedDetectedAtUnix`。
+  - **双端展示**：游戏内 `/sg` 与桌面端 `SubGuardManager` 的舰队概览卡片、收益流水与 KPI 汇总均展示醒目的 **`他人/外部已收`** 琥珀徽章与悬停详情，并输出聊天框提醒。

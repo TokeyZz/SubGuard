@@ -254,6 +254,20 @@ public sealed class UiWindows
                         var localRet = DateTimeOffset.FromUnixTimeSeconds(sub.ReturnTime).ToLocalTime().ToString("MM-dd HH:mm");
                         ImGui.BulletText($"{sub.Name}（Lv.{sub.Rank}）：剩余 {left}（预计 {localRet}）");
                     }
+
+                    if (sub.ExternalCollectedDetectedAtUnix > 0)
+                    {
+                        ImGui.SameLine();
+                        ImGui.TextColored(new Vector4(1.0f, 0.68f, 0.25f, 1.0f), "[他人/外部已收]");
+                        if (ImGui.IsItemHovered())
+                        {
+                            var oldRet = sub.ExternalCollectedReturnTime > 0
+                                ? DateTimeOffset.FromUnixTimeSeconds(sub.ExternalCollectedReturnTime).ToLocalTime().ToString("MM-dd HH:mm")
+                                : "未知";
+                            var detAt = DateTimeOffset.FromUnixTimeSeconds(sub.ExternalCollectedDetectedAtUnix).ToLocalTime().ToString("MM-dd HH:mm");
+                            ImGui.SetTooltip($"上次归航 ({oldRet}) 在外部/被他人提前收取并重派（于 {detAt} 进工房同步发现，本机未捕获该趟产物）。");
+                        }
+                    }
                 }
             }
         }
@@ -406,12 +420,13 @@ public sealed class UiWindows
         var stats = plugin.Loot.ComputeStats(rangeDays[earningsRangeIndex]);
 
         ImGui.Spacing();
+        var extSummary = stats.ExternalVoyageCount > 0 ? $" · 另 {stats.ExternalVoyageCount} 趟外部已收" : string.Empty;
         ImGui.TextColored(new Vector4(1.0f, 0.85f, 0.35f, 1.0f),
-            $"等价总收益：{stats.TotalGil:N0} Gil（共 {stats.VoyageCount} 趟 · 均趟 {stats.AvgPerVoyageGil:N0} Gil · 日均 {stats.AvgPerDayGil:N0} Gil）");
+            $"等价总收益：{stats.TotalGil:N0} Gil（本机 {stats.VoyageCount} 趟{extSummary} · 均趟 {stats.AvgPerVoyageGil:N0} Gil · 日均 {stats.AvgPerDayGil:N0} Gil）");
         ImGui.TextColored(new Vector4(0.55f, 0.88f, 0.65f, 1.0f),
             $"  • NPC 卖店产值：{stats.NpcTotalGil:N0} Gil    |    Universalis 板子估值：{stats.MarketTotalGil:N0} Gil");
 
-        if (stats.VoyageCount == 0)
+        if (stats.VoyageCount == 0 && stats.ExternalVoyageCount == 0)
         {
             ImGui.Spacing();
             ImGui.TextWrapped("当前时间范围内暂无产物记录。下次进入部队工房收取潜水艇时（无论手动还是 AutoRetainer 自动收艇），插件会自动捕获产物并同步到桌面端 SubGuardManager。");
@@ -423,8 +438,8 @@ public sealed class UiWindows
         {
             if (ImGui.BeginTable("SubEarningsTable", 4, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
             {
-                ImGui.TableSetupColumn("潜水艇", ImGuiTableColumnFlags.WidthStretch, 1.5f);
-                ImGui.TableSetupColumn("趟数", ImGuiTableColumnFlags.WidthFixed, 48f);
+                ImGui.TableSetupColumn("潜水艇", ImGuiTableColumnFlags.WidthStretch, 1.4f);
+                ImGui.TableSetupColumn("趟数", ImGuiTableColumnFlags.WidthFixed, 92f);
                 ImGui.TableSetupColumn("累计收益", ImGuiTableColumnFlags.WidthStretch, 1.1f);
                 ImGui.TableSetupColumn("均趟收益", ImGuiTableColumnFlags.WidthStretch, 1.0f);
                 ImGui.TableHeadersRow();
@@ -435,7 +450,7 @@ public sealed class UiWindows
                     ImGui.TableNextColumn();
                     ImGui.TextUnformatted($"{row.SubmarineName} ({row.CharacterDisplay})");
                     ImGui.TableNextColumn();
-                    ImGui.TextUnformatted($"{row.VoyageCount}");
+                    ImGui.TextUnformatted(row.ExternalCount > 0 ? $"{row.VoyageCount} (+{row.ExternalCount}外部)" : $"{row.VoyageCount}");
                     ImGui.TableNextColumn();
                     ImGui.TextColored(new Vector4(1.0f, 0.85f, 0.35f, 1.0f), $"{row.TotalGil:N0} Gil");
                     ImGui.TableNextColumn();
@@ -484,10 +499,21 @@ public sealed class UiWindows
             foreach (var v in voyages.Take(30))
             {
                 var dt = DateTimeOffset.FromUnixTimeSeconds(v.RecordedAtUnix).ToLocalTime().ToString("MM-dd HH:mm");
-                var routeTag = string.IsNullOrEmpty(v.Route) ? string.Empty : $" [{v.Route}]";
-                var itemsText = string.Join("、", v.Items.Select(i => $"{i.ItemName}{(i.IsHq ? "(HQ)" : "")}×{i.Count}"));
-                ImGui.TextColored(new Vector4(0.95f, 0.84f, 0.42f, 1.0f), $"[{dt}] {v.SubmarineName}{routeTag}  +{v.TotalGil:N0} Gil");
-                ImGui.TextDisabled($"    {itemsText}");
+                if (v.CollectedExternally)
+                {
+                    var oldRet = v.ReturnTimeUnix > 0
+                        ? DateTimeOffset.FromUnixTimeSeconds(v.ReturnTimeUnix).ToLocalTime().ToString("MM-dd HH:mm")
+                        : "未知";
+                    ImGui.TextColored(new Vector4(1.0f, 0.68f, 0.25f, 1.0f), $"[{dt}] {v.SubmarineName}  [他人/外部已收]");
+                    ImGui.TextDisabled($"    原归航 {oldRet}，由他人或外部设备提前收取重派，本机未捕获产物（不计入均趟收益）");
+                }
+                else
+                {
+                    var routeTag = string.IsNullOrEmpty(v.Route) ? string.Empty : $" [{v.Route}]";
+                    var itemsText = string.Join("、", v.Items.Select(i => $"{i.ItemName}{(i.IsHq ? "(HQ)" : "")}×{i.Count}"));
+                    ImGui.TextColored(new Vector4(0.95f, 0.84f, 0.42f, 1.0f), $"[{dt}] {v.SubmarineName}{routeTag}  +{v.TotalGil:N0} Gil");
+                    ImGui.TextDisabled($"    {itemsText}");
+                }
             }
         }
 

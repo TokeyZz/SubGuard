@@ -510,9 +510,15 @@
                                                         <Ellipse Width="9" Height="9" Fill="{Binding DotBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
                                                         <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="Bold" Foreground="#F4F7FC" />
                                                     </StackPanel>
-                                                    <Border HorizontalAlignment="Right" Background="#232B3D" CornerRadius="6" Padding="8,2">
-                                                        <TextBlock Text="{Binding Rank}" FontSize="11" Foreground="#A7B5CE" FontWeight="SemiBold" />
-                                                    </Border>
+                                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                        <Border Background="#3D2E16" BorderBrush="#7A5A24" BorderThickness="1" CornerRadius="6" Padding="7,2" Margin="0,0,6,0"
+                                                                Visibility="{Binding ExternalBadgeVisibility}" ToolTip="{Binding ExternalTooltip}">
+                                                            <TextBlock Text="他人/外部已收" FontSize="10.5" Foreground="#F5C36A" FontWeight="SemiBold" />
+                                                        </Border>
+                                                        <Border Background="#232B3D" CornerRadius="6" Padding="8,2">
+                                                            <TextBlock Text="{Binding Rank}" FontSize="11" Foreground="#A7B5CE" FontWeight="SemiBold" />
+                                                        </Border>
+                                                    </StackPanel>
                                                 </Grid>
 
                                                 <TextBlock Grid.Row="1"
@@ -698,11 +704,14 @@
                                                                 <Border Background="#1E2B42" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" Visibility="{Binding RouteVisibility}">
                                                                     <TextBlock Text="{Binding Route}" FontSize="10.5" Foreground="#7AC2FF" FontWeight="SemiBold" />
                                                                 </Border>
+                                                                <Border Background="#3D2E16" BorderBrush="#7A5A24" BorderThickness="1" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" Visibility="{Binding ExternalBadgeVisibility}">
+                                                                    <TextBlock Text="他人/外部已收" FontSize="10.5" Foreground="#F5C36A" FontWeight="SemiBold" />
+                                                                </Border>
                                                             </StackPanel>
                                                             <TextBlock Text="{Binding ItemsSummary}" FontSize="11.5" Foreground="#9CA9C2" Margin="0,3,0,0" TextWrapping="Wrap" />
                                                         </StackPanel>
                                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                                            <TextBlock Text="{Binding TotalText}" FontSize="13" FontWeight="Bold" Foreground="#F5C36A" HorizontalAlignment="Right" />
+                                                            <TextBlock Text="{Binding TotalText}" FontSize="13" FontWeight="Bold" Foreground="{Binding TotalBrush}" HorizontalAlignment="Right" />
                                                             <TextBlock Text="{Binding SplitText}" FontSize="10.5" Foreground="#7B88A1" HorizontalAlignment="Right" />
                                                         </StackPanel>
                                                     </Grid>

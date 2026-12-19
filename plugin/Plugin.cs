@@ -1066,8 +1066,59 @@ public sealed class Plugin : IDalamudPlugin
             var charKey = PlayerState.ContentId.ToString();
             var charName = PlayerState.CharacterName;
             var worldName = PlayerState.HomeWorld.Value.Name.ToString();
+            var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-            var changed = !StateStore.Characters.TryGetValue(charKey, out var existing)
+            // 在对比归航时间跳变前，先同步扫描一次产物，避免本机刚收完的同一帧竞态误判
+            if (Config.EnableLootTracking)
+                Loot.ScanWorkshopLoot();
+
+            var hasExisting = StateStore.Characters.TryGetValue(charKey, out var existing);
+            if (hasExisting && existing != null)
+            {
+                var arBusyNow = IsAutoRetainerBusy();
+                foreach (var rec in records)
+                {
+                    var prev = existing.Submarines.FirstOrDefault(s => s.Slot == rec.Slot);
+                    if (prev == null)
+                        continue;
+
+                    if (rec.ReturnTime == prev.ReturnTime)
+                    {
+                        // 同一航次：原样保留之前是否被标记为“他人/外部已收”
+                        rec.ExternalCollectedReturnTime = prev.ExternalCollectedReturnTime;
+                        rec.ExternalCollectedDetectedAtUnix = prev.ExternalCollectedDetectedAtUnix;
+                    }
+                    else if (prev.ReturnTime > 0
+                        && prev.ReturnTime <= nowUnix
+                        && rec.ReturnTime > nowUnix + 120
+                        && (prev.RegisterTime == 0 || prev.RegisterTime == rec.RegisterTime))
+                    {
+                        var oldKey = $"{charKey}:{rec.Slot}:{prev.ReturnTime}";
+                        if (Loot.HasVoyageKey(oldKey))
+                        {
+                            // 本机正常捕获到该航次产物并已重派，清除旧的外部收取标记
+                            rec.ExternalCollectedReturnTime = 0;
+                            rec.ExternalCollectedDetectedAtUnix = 0;
+                        }
+                        else if (Config.EnableLootTracking && !arBusyNow)
+                        {
+                            // 归航时间已从“已归航”直接跳变为“未来新航次”，且本机从未捕获该航次产物 → 判定为他人/外部提前收取
+                            rec.ExternalCollectedReturnTime = prev.ReturnTime;
+                            rec.ExternalCollectedDetectedAtUnix = nowUnix;
+                            if (Loot.RecordExternalCollection(charKey, charName, worldName, rec.Slot, rec.Name, prev.ReturnTime, nowUnix))
+                            {
+                                var oldRetStr = DateTimeOffset.FromUnixTimeSeconds(prev.ReturnTime).ToLocalTime().ToString("MM-dd HH:mm");
+                                ChatGui.Print($"[SubGuard] 检测到 {rec.Name} 已被他人/外部提前收取并重派（原归航 {oldRetStr}，本机无产物记录），已打上「他人/外部已收」标记。");
+                                Log.Information("[SubGuard] 检测到 {Sub} (Slot={Slot}) 被他人/外部收取并重派：oldRet={OldRet} -> newRet={NewRet}",
+                                    rec.Name, rec.Slot, prev.ReturnTime, rec.ReturnTime);
+                            }
+                        }
+                    }
+                }
+            }
+
+            var changed = !hasExisting
+                || existing == null
                 || existing.Name != charName
                 || existing.WorldName != worldName
                 || existing.Submarines.Count != records.Count
@@ -1075,7 +1126,9 @@ public sealed class Plugin : IDalamudPlugin
                     p.First.Slot == p.Second.Slot
                     && p.First.Name == p.Second.Name
                     && p.First.Rank == p.Second.Rank
-                    && p.First.ReturnTime == p.Second.ReturnTime);
+                    && p.First.ReturnTime == p.Second.ReturnTime
+                    && p.First.ExternalCollectedReturnTime == p.Second.ExternalCollectedReturnTime
+                    && p.First.ExternalCollectedDetectedAtUnix == p.Second.ExternalCollectedDetectedAtUnix);
 
             if (changed)
             {
@@ -1084,7 +1137,7 @@ public sealed class Plugin : IDalamudPlugin
                     ContentId = PlayerState.ContentId,
                     Name = charName,
                     WorldName = worldName,
-                    UpdatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    UpdatedAtUnix = nowUnix,
                     Submarines = records
                 };
                 SubStatePersistence.SaveAtomic(StateFilePath, StateStore);

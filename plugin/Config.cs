@@ -59,6 +59,10 @@ public sealed class SubmarineRecord
     public int Rank { get; set; }
     public uint RegisterTime { get; set; }
     public uint ReturnTime { get; set; }
+    /// <summary>最近一次被判定为“他人/外部收取”时对应的原归航时间戳（0 表示最近一次为本机正常收取）</summary>
+    public uint ExternalCollectedReturnTime { get; set; }
+    /// <summary>检测到该艇被他人/外部收取的时间戳（Unix 秒）</summary>
+    public long ExternalCollectedDetectedAtUnix { get; set; }
 }
 
 public sealed class CharacterSubState

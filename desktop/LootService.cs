@@ -54,6 +54,8 @@ public sealed class VoyageLootRecord
     public long NpcTotalGil { get; set; }
     public long MarketTotalGil { get; set; }
     public long TotalGil { get; set; }
+    public bool CollectedExternally { get; set; }
+    public string Note { get; set; } = string.Empty;
 
     public void RecalculateTotals()
     {
@@ -84,6 +86,7 @@ public sealed record SubEarningsSummary(
     string SubmarineName,
     string CharacterDisplay,
     int VoyageCount,
+    int ExternalCount,
     long TotalGil,
     long AvgPerVoyageGil);
 
@@ -99,6 +102,7 @@ public sealed record ItemEarningsSummary(
 public sealed class LootDashboardReport
 {
     public int VoyageCount { get; init; }
+    public int ExternalVoyageCount { get; init; }
     public long TotalGil { get; init; }
     public long NpcTotalGil { get; init; }
     public long MarketTotalGil { get; init; }
@@ -106,6 +110,7 @@ public sealed class LootDashboardReport
     public long AvgPerDayGil { get; init; }
     public long TodayGil { get; init; }
     public int TodayVoyages { get; init; }
+    public int TodayExternalVoyages { get; init; }
     public int UnpricedMarketItems { get; init; }
     public List<SubEarningsSummary> BySubmarine { get; init; } = [];
     public List<ItemEarningsSummary> TopItems { get; init; } = [];
@@ -211,12 +216,20 @@ public static class LootService
 
         long todayGil = 0;
         var todayVoyages = 0;
+        var todayExternalVoyages = 0;
         foreach (var v in store.Voyages)
         {
             if (v.RecordedAtUnix >= todayStartUnix)
             {
-                todayGil += v.TotalGil;
-                todayVoyages++;
+                if (v.CollectedExternally)
+                {
+                    todayExternalVoyages++;
+                }
+                else
+                {
+                    todayGil += v.TotalGil;
+                    todayVoyages++;
+                }
             }
         }
 
@@ -234,12 +247,15 @@ public static class LootService
             .OrderByDescending(v => v.RecordedAtUnix)
             .ToList();
 
+        var localFiltered = filtered.Where(v => !v.CollectedExternally).ToList();
+        var externalCount = filtered.Count - localFiltered.Count;
+
         long total = 0;
         long npc = 0;
         long mb = 0;
         var unpricedMb = 0;
 
-        foreach (var v in filtered)
+        foreach (var v in localFiltered)
         {
             total += v.TotalGil;
             npc += v.NpcTotalGil;
@@ -252,7 +268,7 @@ public static class LootService
         }
 
         long avgPerDay = 0;
-        if (filtered.Count > 0)
+        if (localFiltered.Count > 0)
         {
             double days;
             if (lastDays.HasValue && lastDays.Value > 0)
@@ -265,7 +281,7 @@ public static class LootService
             }
             else
             {
-                var earliest = filtered.Min(v => v.RecordedAtUnix);
+                var earliest = localFiltered.Min(v => v.RecordedAtUnix);
                 var spanDays = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - earliest) / 86400.0;
                 days = Math.Max(1.0, spanDays);
             }
@@ -280,14 +296,17 @@ public static class LootService
                 var charDisp = string.IsNullOrEmpty(first.WorldName)
                     ? first.CharacterName
                     : $"{first.CharacterName}@{first.WorldName}";
-                var subTotal = g.Sum(x => x.TotalGil);
-                var cnt = g.Count();
-                return new SubEarningsSummary(first.SubmarineName, charDisp, cnt, subTotal, cnt > 0 ? subTotal / cnt : 0);
+                var subLocal = g.Where(x => !x.CollectedExternally).ToList();
+                var subExt = g.Count() - subLocal.Count;
+                var subTotal = subLocal.Sum(x => x.TotalGil);
+                var cnt = subLocal.Count;
+                return new SubEarningsSummary(first.SubmarineName, charDisp, cnt, subExt, subTotal, cnt > 0 ? subTotal / cnt : 0);
             })
             .OrderByDescending(x => x.TotalGil)
+            .ThenByDescending(x => x.ExternalCount)
             .ToList();
 
-        var topItems = filtered
+        var topItems = localFiltered
             .SelectMany(v => v.Items)
             .GroupBy(i => (i.ItemId, i.IsHq))
             .Select(g =>
@@ -310,13 +329,15 @@ public static class LootService
 
         return new LootDashboardReport
         {
-            VoyageCount = filtered.Count,
+            VoyageCount = localFiltered.Count,
+            ExternalVoyageCount = externalCount,
             TotalGil = total,
             NpcTotalGil = npc,
             MarketTotalGil = mb,
             AvgPerDayGil = avgPerDay,
             TodayGil = todayGil,
             TodayVoyages = todayVoyages,
+            TodayExternalVoyages = todayExternalVoyages,
             UnpricedMarketItems = unpricedMb,
             BySubmarine = bySub,
             TopItems = topItems,

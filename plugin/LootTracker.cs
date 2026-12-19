@@ -56,6 +56,9 @@ public sealed class VoyageLootRecord
     public long NpcTotalGil { get; set; }
     public long MarketTotalGil { get; set; }
     public long TotalGil { get; set; }
+    /// <summary>true 表示该航次由他人/其他设备/未开插件时收取，本机未能捕获产物</summary>
+    public bool CollectedExternally { get; set; }
+    public string Note { get; set; } = string.Empty;
 
     public void RecalculateTotals()
     {
@@ -87,6 +90,7 @@ public sealed record UniversalisItemPrice(uint ItemId, uint PriceNq, uint PriceH
 public sealed class LootSummaryStats
 {
     public int VoyageCount { get; init; }
+    public int ExternalVoyageCount { get; init; }
     public long TotalGil { get; init; }
     public long NpcTotalGil { get; init; }
     public long MarketTotalGil { get; init; }
@@ -96,7 +100,7 @@ public sealed class LootSummaryStats
     public List<ItemEarningsRow> TopItems { get; init; } = [];
 }
 
-public sealed record SubmarineEarningsRow(string SubmarineName, string CharacterDisplay, int VoyageCount, long TotalGil, long AvgPerVoyageGil);
+public sealed record SubmarineEarningsRow(string SubmarineName, string CharacterDisplay, int VoyageCount, int ExternalCount, long TotalGil, long AvgPerVoyageGil);
 
 public sealed record ItemEarningsRow(uint ItemId, string ItemName, bool IsHq, int TotalCount, uint LatestUnitPrice, string PriceSource, long TotalGil);
 
@@ -170,10 +174,13 @@ public sealed class LootTracker
                 : store.Voyages.ToList();
         }
 
+        var localList = list.Where(v => !v.CollectedExternally).ToList();
+        var externalCount = list.Count - localList.Count;
+
         long total = 0;
         long npc = 0;
         long mb = 0;
-        foreach (var v in list)
+        foreach (var v in localList)
         {
             total += v.TotalGil;
             npc += v.NpcTotalGil;
@@ -181,7 +188,7 @@ public sealed class LootTracker
         }
 
         long avgPerDay = 0;
-        if (list.Count > 0)
+        if (localList.Count > 0)
         {
             double days;
             if (lastDays.HasValue && lastDays.Value > 0)
@@ -194,7 +201,7 @@ public sealed class LootTracker
             }
             else
             {
-                var earliest = list.Min(v => v.RecordedAtUnix);
+                var earliest = localList.Min(v => v.RecordedAtUnix);
                 var spanDays = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - earliest) / 86400.0;
                 days = Math.Max(1.0, spanDays);
             }
@@ -209,14 +216,17 @@ public sealed class LootTracker
                 var charDisp = string.IsNullOrEmpty(first.WorldName)
                     ? first.CharacterName
                     : $"{first.CharacterName}@{first.WorldName}";
-                var subTotal = g.Sum(x => x.TotalGil);
-                var cnt = g.Count();
-                return new SubmarineEarningsRow(first.SubmarineName, charDisp, cnt, subTotal, cnt > 0 ? subTotal / cnt : 0);
+                var subLocal = g.Where(x => !x.CollectedExternally).ToList();
+                var subExt = g.Count() - subLocal.Count;
+                var subTotal = subLocal.Sum(x => x.TotalGil);
+                var cnt = subLocal.Count;
+                return new SubmarineEarningsRow(first.SubmarineName, charDisp, cnt, subExt, subTotal, cnt > 0 ? subTotal / cnt : 0);
             })
             .OrderByDescending(x => x.TotalGil)
+            .ThenByDescending(x => x.ExternalCount)
             .ToList();
 
-        var topItems = list
+        var topItems = localList
             .SelectMany(v => v.Items)
             .GroupBy(i => (i.ItemId, i.IsHq))
             .Select(g =>
@@ -239,7 +249,8 @@ public sealed class LootTracker
 
         return new LootSummaryStats
         {
-            VoyageCount = list.Count,
+            VoyageCount = localList.Count,
+            ExternalVoyageCount = externalCount,
             TotalGil = total,
             NpcTotalGil = npc,
             MarketTotalGil = mb,
@@ -247,6 +258,57 @@ public sealed class LootTracker
             BySubmarine = bySub,
             TopItems = topItems
         };
+    }
+
+    public bool HasVoyageKey(string voyageKey)
+    {
+        lock (storeLock)
+        {
+            return knownVoyageKeys.Contains(voyageKey);
+        }
+    }
+
+    public bool RecordExternalCollection(
+        string charKey,
+        string charName,
+        string worldName,
+        int slot,
+        string subName,
+        uint oldReturnTimeUnix,
+        long detectedAtUnix)
+    {
+        var voyageKey = $"{charKey}:{slot}:{oldReturnTimeUnix}";
+        lock (storeLock)
+        {
+            if (knownVoyageKeys.Contains(voyageKey))
+                return false;
+
+            knownVoyageKeys.Add(voyageKey);
+            store.Voyages.Add(new VoyageLootRecord
+            {
+                VoyageKey = voyageKey,
+                RecordedAtUnix = detectedAtUnix,
+                ReturnTimeUnix = oldReturnTimeUnix,
+                CharacterKey = charKey,
+                CharacterName = charName,
+                WorldName = worldName,
+                Slot = slot,
+                SubmarineName = subName,
+                Route = string.Empty,
+                Items = [],
+                NpcTotalGil = 0,
+                MarketTotalGil = 0,
+                TotalGil = 0,
+                CollectedExternally = true,
+                Note = "他人/外部已收"
+            });
+
+            if (store.Voyages.Count > MaxStoredVoyages)
+                store.Voyages.RemoveRange(0, store.Voyages.Count - MaxStoredVoyages);
+
+            SaveToDiskLocked();
+            return true;
+        }
     }
 
     public void ClearAllHistory()

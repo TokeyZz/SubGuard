@@ -49,6 +49,7 @@ public static class ConfigDoctor
         AuditAutoRetainer(items);
         AuditLifestream(items);
         AuditLauncher(items);
+        AuditAfkMode(items);
 
         return new ConfigAuditReport { Items = items };
     }
@@ -628,6 +629,36 @@ public static class ConfigDoctor
                 Title = "启动器配置读取",
                 Detail = $"解析失败：{ex.Message}",
                 Severity = CheckSeverity.Warning,
+                CanAutoFix = false
+            });
+        }
+    }
+
+    private static void AuditAfkMode(List<ConfigCheckItem> items)
+    {
+        var st = AfkModeService.GetStatus();
+        if (st.IsActive)
+        {
+            var act = st.ActivatedAtUnix > 0
+                ? DateTimeOffset.FromUnixTimeSeconds(st.ActivatedAtUnix).ToLocalTime().ToString("MM-dd HH:mm")
+                : "未知";
+            items.Add(new ConfigCheckItem
+            {
+                Category = "A 游精简",
+                Title = "当前处于「一键 A 游精简模式」",
+                Detail = $"开启于 {act}：仅保留 {string.Join(" / ", st.KeepPlugins)}，已安全备份并暂停 {st.DisabledBackupCount} 个其余插件。回归手动游玩时请在【舰队概览】关闭该开关一键还原。",
+                Severity = CheckSeverity.Ok,
+                CanAutoFix = false
+            });
+        }
+        else
+        {
+            items.Add(new ConfigCheckItem
+            {
+                Category = "A 游精简",
+                Title = "一键 A 游精简模式未开启（正常全插件态）",
+                Detail = $"当前启用 {st.CurrentEnabledProfileCount} 个常规插件 / {st.CurrentEnabledDevCount} 个本地开发插件。出差或暂离时可在【舰队概览】一键开启精简加速并防止无关插件更新报错。",
+                Severity = CheckSeverity.Ok,
                 CanAutoFix = false
             });
         }

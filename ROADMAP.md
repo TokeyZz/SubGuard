@@ -20,3 +20,9 @@
   - **自动判定**：`ScanWorkshopMemory()` 在对比前先同步扫描产物，若某槽位从「已过期的旧归航时间」直接跳变为「未来的新归航时间」，且本机 `loot_history.json` 中无对应旧 `VoyageKey` 记录、且 `AutoRetainer` 未在本机操作，自动判定为**他人/外部已收**；下一次本机正常收完后自动清除卡片标记。
   - **数据记录与统计隔离**：在 `loot_history.json` 写入带 `CollectedExternally = true` 的记录（不计入均趟收益分母），并在 `state.json` 同步保存 `ExternalCollectedReturnTime` / `ExternalCollectedDetectedAtUnix`。
   - **双端展示**：游戏内 `/sg` 与桌面端 `SubGuardManager` 的舰队概览卡片、收益流水与 KPI 汇总均展示醒目的 **`他人/外部已收`** 琥珀徽章与悬停详情，并输出聊天框提醒。
+
+## 4. 按收艇次数收益走势曲线与对比表 ✅ 已完成（v1.4.0.0）
+- **目标**：取消按自然日细分切页，双端统一全景展示坐标走势曲线图与 6 列每次变化对比表（较上次 & 较近 5 次均值涨跌）。
+
+## 5. 一键 A 游精简模式 ✅ 已完成（v1.5.0.0）
+- **目标**：开启后自动备份 Dalamud 三层插件开关状态（`DefaultProfile`/`SavedProfiles`、`installedPlugins` 清单与 `DevPluginLoadLocations`/`DevPluginSettings`），仅保留收艇必需的 4 个核心插件及自定义额外白名单，大幅加速冷启动并防无关插件报错；关闭时按项精准还原，不覆盖 A 游期间卫月与插件更新。

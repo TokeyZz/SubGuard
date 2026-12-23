@@ -22,6 +22,7 @@ public sealed class ManagerConfig
     public bool AutoCheckUpdate { get; set; } = true;
     public string SkippedUpdateVersion { get; set; } = string.Empty;
     public string UniversalisWorld { get; set; } = string.Empty;
+    public string AfkExtraKeepPlugins { get; set; } = string.Empty;
 
     private static string DetectDefaultLauncherPath()
     {
@@ -66,6 +67,14 @@ public static class AppPaths
         XivLauncherRoamingDir, "pluginConfigs", "Lifestream", "DefaultConfig.json");
     public static readonly string LauncherConfigPath = Path.Combine(
         XivLauncherRoamingDir, "launcherConfig.json");
+    public static readonly string DalamudConfigPath = Path.Combine(
+        XivLauncherRoamingDir, "dalamudConfig.json");
+    public static readonly string InstalledPluginsDir = Path.Combine(
+        XivLauncherRoamingDir, "installedPlugins");
+    public static readonly string AfkModeBackupPath = Path.Combine(
+        SubGuardConfigDir, "afk_mode_backup.json");
+    public static readonly string AfkModeLastRestoredPath = Path.Combine(
+        SubGuardConfigDir, "afk_mode_last_restored.json");
     public static readonly string SubGuardInstalledPluginsDir = Path.Combine(
         XivLauncherRoamingDir, "installedPlugins", "SubGuard");
     public static readonly string SubGuardPluginDllPath = Path.Combine(

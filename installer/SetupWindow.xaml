@@ -31,7 +31,7 @@
             </Border>
             <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
                 <TextBlock Text="SubGuardManager 安装向导" FontSize="18" FontWeight="Bold" Foreground="#F6F8FC" />
-                <TextBlock x:Name="SubtitleText" Text="FF14 潜水艇离线弹窗 + 自动冷启动收艇 + 收益走势（v1.4.0.0）" FontSize="12" Foreground="#8895AE" Margin="0,2,0,0" />
+                <TextBlock x:Name="SubtitleText" Text="FF14 潜水艇离线弹窗 + 一键A游精简 + 收益走势（v1.5.0.0）" FontSize="12" Foreground="#8895AE" Margin="0,2,0,0" />
             </StackPanel>
         </StackPanel>
 

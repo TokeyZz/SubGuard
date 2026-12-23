@@ -172,6 +172,7 @@ public partial class MainWindow : Window
     private bool isCheckingUpdate;
     private bool isInstallingUpdate;
     private bool isRefreshingMarket;
+    private bool afkModeActive;
     private UpdateReleaseInfo? availableUpdate;
 
     // 离线弹窗与超时状态机
@@ -240,6 +241,7 @@ public partial class MainWindow : Window
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
         AppendLog($"SubGuardManager {UpdateService.CurrentVersionTag} 已启动并开始后台监控。");
+        RefreshAfkModeUi();
         RefreshSubmarinesAndEvaluate(forceRead: true);
 
         if (startMinimized)
@@ -333,6 +335,7 @@ public partial class MainWindow : Window
         Topmost = false;
         Focus();
         tickTimer.Interval = TimeSpan.FromSeconds(1);
+        RefreshAfkModeUi();
         RefreshSubmarinesAndEvaluate(forceRead: true);
         if (NavDoctor.IsChecked == true)
             RefreshDoctorAudit();
@@ -356,6 +359,7 @@ public partial class MainWindow : Window
         StartWithWindowsCheck.IsChecked = config.StartWithWindows;
         AutoCheckUpdateCheck.IsChecked = config.AutoCheckUpdate;
         UniversalisWorldBox.Text = config.UniversalisWorld;
+        AfkExtraKeepBox.Text = config.AfkExtraKeepPlugins;
     }
 
     private bool ReadUiToConfig(out string error)
@@ -394,6 +398,7 @@ public partial class MainWindow : Window
         config.StartWithWindows = StartWithWindowsCheck.IsChecked == true;
         config.AutoCheckUpdate = AutoCheckUpdateCheck.IsChecked == true;
         config.UniversalisWorld = UniversalisWorldBox.Text.Trim();
+        config.AfkExtraKeepPlugins = AfkExtraKeepBox.Text.Trim();
         return true;
     }
 
@@ -609,7 +614,7 @@ public partial class MainWindow : Window
                 SidebarStatusTitle.Text = "后台监控中";
             }
 
-            SidebarStatusSub.Text = $"归航提醒 · {(config.ShowTrayIcon ? "托盘显示" : "托盘隐身")}";
+            SidebarStatusSub.Text = BuildSidebarStatusSub();
         }
 
         if (isTestPopup)
@@ -849,6 +854,150 @@ public partial class MainWindow : Window
             RefreshDoctorAudit();
         else if (NavEarnings.IsChecked == true)
             RefreshEarningsView(forceReload: true);
+        else if (NavOverview.IsChecked == true)
+            RefreshAfkModeUi();
+    }
+
+    private string BuildSidebarStatusSub()
+    {
+        var tray = config.ShowTrayIcon ? "托盘显示" : "托盘隐身";
+        return afkModeActive ? $"A游精简中 · {tray}" : $"归航提醒 · {tray}";
+    }
+
+    private void RefreshAfkModeUi()
+    {
+        var st = AfkModeService.GetStatus();
+        afkModeActive = st.IsActive;
+        AfkModeToggle.IsChecked = st.IsActive;
+        AfkExtraKeepBox.IsEnabled = !st.IsActive;
+
+        if (st.IsActive)
+        {
+            var actTime = st.ActivatedAtUnix > 0
+                ? DateTimeOffset.FromUnixTimeSeconds(st.ActivatedAtUnix).ToLocalTime().ToString("MM-dd HH:mm")
+                : "未知时间";
+            AfkModeCard.BorderBrush = BrushWarnBorder;
+            AfkModeBadge.Background = Freeze(MediaColor.FromRgb(61, 46, 22));
+            AfkModeBadge.BorderBrush = BrushWarnBorder;
+            AfkModeBadgeText.Text = "A 游精简中";
+            AfkModeBadgeText.Foreground = BrushGoldText;
+            AfkModeDescText.Text = $"已于 {actTime} 开启：仅保留 {st.KeepPlugins.Count} 个收艇插件（{string.Join(" / ", st.KeepPlugins)}），已安全备份并暂停 {st.DisabledBackupCount} 个其余插件；回归后关闭此开关即可一键精准还原。";
+        }
+        else
+        {
+            AfkModeCard.BorderBrush = BrushDefaultBorder;
+            AfkModeBadge.Background = Freeze(MediaColor.FromRgb(29, 38, 56));
+            AfkModeBadge.BorderBrush = Freeze(MediaColor.FromRgb(45, 58, 84));
+            AfkModeBadgeText.Text = st.DalamudConfigExists
+                ? $"正常模式 · {st.CurrentEnabledProfileCount} 插件"
+                : "正常模式";
+            AfkModeBadgeText.Foreground = Freeze(MediaColor.FromRgb(148, 166, 199));
+            var devNote = st.CurrentEnabledDevCount > 0 ? $" + {st.CurrentEnabledDevCount} 个本地开发插件" : string.Empty;
+            AfkModeDescText.Text = st.DalamudConfigExists
+                ? $"当前启用 {st.CurrentEnabledProfileCount} 个常规插件{devNote}。开启后自动备份全部开关，仅留 4 个收艇核心，加速启动并防无关插件报错。"
+                : "开启后自动备份所有插件开关，仅保留 4 个收艇核心插件，加速冷启动并防止无关插件更新报错；关闭时一键精准还原。";
+        }
+
+        SidebarStatusSub.Text = BuildSidebarStatusSub();
+    }
+
+    private void AfkExtraKeepBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (isInitializingUi || afkModeActive) return;
+        var trimmed = AfkExtraKeepBox.Text.Trim();
+        if (!string.Equals(config.AfkExtraKeepPlugins, trimmed, StringComparison.Ordinal))
+        {
+            config.AfkExtraKeepPlugins = trimmed;
+            ConfigStore.Save(config);
+            ShowSavedBadge();
+        }
+    }
+
+    private void AfkModeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        var wantEnable = AfkModeToggle.IsChecked == true;
+        var st = AfkModeService.GetStatus();
+
+        if (wantEnable)
+        {
+            config.AfkExtraKeepPlugins = AfkExtraKeepBox.Text.Trim();
+            ConfigStore.Save(config);
+
+            var extras = AfkModeService.ParseExtraKeepPlugins(config.AfkExtraKeepPlugins);
+            var keepList = AfkModeService.BuildKeepSet(extras);
+            var devHint = st.CurrentEnabledDevCount > 0 ? $" 及 {st.CurrentEnabledDevCount} 个本地开发插件" : string.Empty;
+
+            var confirm = System.Windows.MessageBox.Show(
+                this,
+                $"确定开启「一键 A 游精简模式」吗？\n\n" +
+                $"• 将完整备份当前 {st.CurrentEnabledProfileCount} 个常规插件{devHint}的启用状态；\n" +
+                $"• 仅保留以下插件启用：{string.Join("、", keepList)}；\n" +
+                $"• 其余所有非必要插件将暂时禁用，回归后关闭此开关即可一键精准还原。\n\n" +
+                $"（操作前请确保 FF14 已关闭）",
+                "确认开启一键 A 游精简模式",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (confirm != MessageBoxResult.Yes)
+            {
+                RefreshAfkModeUi();
+                return;
+            }
+
+            var res = AfkModeService.EnableAfkMode(extras);
+            foreach (var line in res.Details)
+                AppendLog($"[A游模式] {line}");
+
+            RefreshAfkModeUi();
+            if (NavDoctor.IsChecked == true)
+                RefreshDoctorAudit();
+
+            if (res.Success)
+            {
+                ShowSavedBadge();
+                System.Windows.MessageBox.Show(this, res.Message, "一键 A 游精简模式已开启", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            else
+            {
+                System.Windows.MessageBox.Show(this, res.Message, "无法开启 A 游模式", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        else
+        {
+            var confirm = System.Windows.MessageBox.Show(
+                this,
+                $"确定关闭「一键 A 游精简模式」并还原全部原有插件吗？\n\n" +
+                $"• 将从备份精确恢复之前暂停的 {st.DisabledBackupCount} 个插件开关；\n" +
+                $"• 原本禁用的插件保持禁用，A 游期间卫月与核心插件的更新配置不会被覆盖。\n\n" +
+                $"（操作前请确保 FF14 已关闭）",
+                "确认还原全部插件",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (confirm != MessageBoxResult.Yes)
+            {
+                RefreshAfkModeUi();
+                return;
+            }
+
+            var res = AfkModeService.DisableAfkModeAndRestore();
+            foreach (var line in res.Details)
+                AppendLog($"[A游模式] {line}");
+
+            RefreshAfkModeUi();
+            if (NavDoctor.IsChecked == true)
+                RefreshDoctorAudit();
+
+            if (res.Success)
+            {
+                ShowSavedBadge();
+                System.Windows.MessageBox.Show(this, res.Message, "插件环境已精准还原", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            else
+            {
+                System.Windows.MessageBox.Show(this, res.Message, "无法还原插件", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
     }
 
     private int? GetSelectedChartScopeSessions()

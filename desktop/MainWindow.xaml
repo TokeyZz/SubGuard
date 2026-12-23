@@ -481,6 +481,54 @@
                                 </Grid>
                             </Border>
 
+                            <!-- 一键 A 游精简模式控制卡 -->
+                            <Border x:Name="AfkModeCard" Style="{StaticResource SettingCard}" Padding="16,13" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="🌙 一键 A 游精简模式" FontSize="14" FontWeight="SemiBold" Foreground="#F3F7FD" VerticalAlignment="Center" />
+                                                <Border x:Name="AfkModeBadge" Background="#1D2638" BorderBrush="#2D3A54" BorderThickness="1" CornerRadius="6" Padding="7,1.5" Margin="9,0,0,0" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="AfkModeBadgeText" Text="正常模式" FontSize="10.5" FontWeight="SemiBold" Foreground="#94A6C7" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock x:Name="AfkModeDescText"
+                                                       Text="开启后自动备份所有插件开关，仅保留 4 个收艇核心插件，加速冷启动并防止无关插件更新报错；关闭时一键精准还原。"
+                                                       FontSize="11.5" Foreground="#8895AE" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <CheckBox x:Name="AfkModeToggle" Grid.Column="1" Style="{StaticResource ToggleSwitch}" VerticalAlignment="Center" Click="AfkModeToggle_Click" />
+                                    </Grid>
+
+                                    <Grid Margin="0,10,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                            <TextBlock Text="核心保留:" FontSize="11" Foreground="#7A88A3" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <Border Background="#183226" CornerRadius="5" Padding="6,2" Margin="0,0,4,0"><TextBlock Text="SubGuard" FontSize="10.5" Foreground="#62E39A" FontWeight="SemiBold" /></Border>
+                                            <Border Background="#183226" CornerRadius="5" Padding="6,2" Margin="0,0,4,0"><TextBlock Text="AutoRetainer" FontSize="10.5" Foreground="#62E39A" FontWeight="SemiBold" /></Border>
+                                            <Border Background="#183226" CornerRadius="5" Padding="6,2" Margin="0,0,4,0"><TextBlock Text="Lifestream" FontSize="10.5" Foreground="#62E39A" FontWeight="SemiBold" /></Border>
+                                            <Border Background="#183226" CornerRadius="5" Padding="6,2"><TextBlock Text="vnavmesh" FontSize="10.5" Foreground="#62E39A" FontWeight="SemiBold" /></Border>
+                                        </StackPanel>
+                                        <Grid Grid.Column="1" VerticalAlignment="Center">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="额外保留:" FontSize="11" Foreground="#7A88A3" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <TextBox x:Name="AfkExtraKeepBox" Grid.Column="1" Height="26" FontSize="11.5" Padding="8,2"
+                                                     ToolTip="选填：逗号分隔填写除 4 个核心外仍希望保留的插件 InternalName（例如 AntiAfkKick-Dalamud）"
+                                                     LostFocus="AfkExtraKeepBox_LostFocus" />
+                                        </Grid>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
                             <!-- 潜水艇 2x2 现代状态卡片 -->
                             <TextBlock Text="部队潜水艇实时状态" FontSize="13" FontWeight="SemiBold" Foreground="#8EA0BF" Margin="2,4,0,10" />
 

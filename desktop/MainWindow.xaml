@@ -332,6 +332,13 @@
                                 <TextBlock Text="收益统计" />
                             </StackPanel>
                         </RadioButton>
+                        <RadioButton x:Name="NavAfkMode" Style="{StaticResource NavTab}" Checked="Nav_Checked">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="🌙" FontSize="13" Width="22" Foreground="#C4A6FF" />
+                                <TextBlock Text="A 游精简" />
+                                <Ellipse x:Name="NavAfkDot" Width="7" Height="7" Fill="#F5B942" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                            </StackPanel>
+                        </RadioButton>
                         <RadioButton x:Name="NavColdStart" Style="{StaticResource NavTab}" Checked="Nav_Checked">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="⚡" FontSize="14" Width="22" Foreground="#5EB5F7" />
@@ -481,52 +488,29 @@
                                 </Grid>
                             </Border>
 
-                            <!-- 一键 A 游精简模式控制卡 -->
-                            <Border x:Name="AfkModeCard" Style="{StaticResource SettingCard}" Padding="16,13" Margin="0,0,0,12">
-                                <StackPanel>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="🌙 一键 A 游精简模式" FontSize="14" FontWeight="SemiBold" Foreground="#F3F7FD" VerticalAlignment="Center" />
-                                                <Border x:Name="AfkModeBadge" Background="#1D2638" BorderBrush="#2D3A54" BorderThickness="1" CornerRadius="6" Padding="7,1.5" Margin="9,0,0,0" VerticalAlignment="Center">
-                                                    <TextBlock x:Name="AfkModeBadgeText" Text="正常模式" FontSize="10.5" FontWeight="SemiBold" Foreground="#94A6C7" />
-                                                </Border>
-                                            </StackPanel>
-                                            <TextBlock x:Name="AfkModeDescText"
-                                                       Text="开启后自动备份所有插件开关，仅保留 4 个收艇核心插件，加速冷启动并防止无关插件更新报错；关闭时一键精准还原。"
-                                                       FontSize="11.5" Foreground="#8895AE" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            <!-- 一键 A 游精简模式快捷条（详细保留列表见左侧「A 游精简」独立页） -->
+                            <Border x:Name="AfkModeCard" Style="{StaticResource SettingCard}" Padding="16,12" Margin="0,0,0,12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="🌙 一键 A 游精简模式" FontSize="14" FontWeight="SemiBold" Foreground="#F3F7FD" VerticalAlignment="Center" />
+                                            <Border x:Name="AfkModeBadge" Background="#1D2638" BorderBrush="#2D3A54" BorderThickness="1" CornerRadius="6" Padding="7,1.5" Margin="9,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="AfkModeBadgeText" Text="正常模式" FontSize="10.5" FontWeight="SemiBold" Foreground="#94A6C7" />
+                                            </Border>
                                         </StackPanel>
-                                        <CheckBox x:Name="AfkModeToggle" Grid.Column="1" Style="{StaticResource ToggleSwitch}" VerticalAlignment="Center" Click="AfkModeToggle_Click" />
-                                    </Grid>
-
-                                    <Grid Margin="0,10,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                                            <TextBlock Text="核心保留:" FontSize="11" Foreground="#7A88A3" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                            <Border Background="#183226" CornerRadius="5" Padding="6,2" Margin="0,0,4,0"><TextBlock Text="SubGuard" FontSize="10.5" Foreground="#62E39A" FontWeight="SemiBold" /></Border>
-                                            <Border Background="#183226" CornerRadius="5" Padding="6,2" Margin="0,0,4,0"><TextBlock Text="AutoRetainer" FontSize="10.5" Foreground="#62E39A" FontWeight="SemiBold" /></Border>
-                                            <Border Background="#183226" CornerRadius="5" Padding="6,2" Margin="0,0,4,0"><TextBlock Text="Lifestream" FontSize="10.5" Foreground="#62E39A" FontWeight="SemiBold" /></Border>
-                                            <Border Background="#183226" CornerRadius="5" Padding="6,2"><TextBlock Text="vnavmesh" FontSize="10.5" Foreground="#62E39A" FontWeight="SemiBold" /></Border>
-                                        </StackPanel>
-                                        <Grid Grid.Column="1" VerticalAlignment="Center">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="额外保留:" FontSize="11" Foreground="#7A88A3" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                            <TextBox x:Name="AfkExtraKeepBox" Grid.Column="1" Height="26" FontSize="11.5" Padding="8,2"
-                                                     ToolTip="选填：逗号分隔填写除 4 个核心外仍希望保留的插件 InternalName（例如 AntiAfkKick-Dalamud）"
-                                                     LostFocus="AfkExtraKeepBox_LostFocus" />
-                                        </Grid>
-                                    </Grid>
-                                </StackPanel>
+                                        <TextBlock x:Name="AfkModeDescText"
+                                                   Text="开启后自动备份所有插件开关，仅保留收艇核心与自选白名单，加速冷启动并防无关插件报错；关闭时一键精准还原。"
+                                                   FontSize="11.5" Foreground="#8895AE" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="配置保留插件 →" Style="{StaticResource SecondaryBtn}" Height="30" Padding="11,0" FontSize="11.5" Margin="0,0,12,0" Click="OpenAfkModePage_Click" />
+                                        <CheckBox x:Name="AfkModeToggle" Style="{StaticResource ToggleSwitch}" VerticalAlignment="Center" Click="AfkModeToggle_Click" />
+                                    </StackPanel>
+                                </Grid>
                             </Border>
 
                             <!-- 潜水艇 2x2 现代状态卡片 -->
@@ -834,6 +818,112 @@
                                     </StackPanel>
                                 </Border>
                             </Grid>
+                        </StackPanel>
+
+                        <!-- PAGE 1.8: A 游精简模式（独立插件白名单开关列表页） -->
+                        <StackPanel x:Name="PageAfkMode" Visibility="Collapsed">
+                            <!-- 顶部总控卡片 -->
+                            <Border x:Name="AfkPageHeroCard" Style="{StaticResource SettingCard}" Padding="18,15" Margin="0,0,0,12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="🌙 一键 A 游精简模式" FontSize="15.5" FontWeight="Bold" Foreground="#F6F8FC" VerticalAlignment="Center" />
+                                            <Border x:Name="AfkPageBadge" Background="#1D2638" BorderBrush="#2D3A54" BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="AfkPageBadgeText" Text="正常模式" FontSize="11" FontWeight="SemiBold" Foreground="#94A6C7" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="AfkPageDescText"
+                                                   Text="开启后自动备份全部三层插件开关（Profile / installedPlugins / 本地开发插件），仅保留下方开启的插件；关闭时按项精准还原。"
+                                                   FontSize="12" Foreground="#8B99B3" Margin="0,6,0,0" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <CheckBox x:Name="AfkModePageToggle" Grid.Column="1" Style="{StaticResource ToggleSwitch}" VerticalAlignment="Center" Click="AfkModeToggle_Click" />
+                                </Grid>
+                            </Border>
+
+                            <!-- 搜索与筛选栏 -->
+                            <Border Style="{StaticResource SettingCard}" Padding="14,11" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <RadioButton x:Name="AfkFilterAllBtn" GroupName="AfkPluginFilter" Content="全部" IsChecked="True" Checked="AfkFilter_Changed" Style="{StaticResource NavTab}" Padding="10,5" FontSize="11.5" Margin="0,0,4,0" />
+                                            <RadioButton x:Name="AfkFilterKeptBtn" GroupName="AfkPluginFilter" Content="已选保留" Checked="AfkFilter_Changed" Style="{StaticResource NavTab}" Padding="10,5" FontSize="11.5" Margin="0,0,4,0" />
+                                            <RadioButton x:Name="AfkFilterEnabledBtn" GroupName="AfkPluginFilter" Content="平时启用" Checked="AfkFilter_Changed" Style="{StaticResource NavTab}" Padding="10,5" FontSize="11.5" Margin="0,0,4,0" />
+                                            <RadioButton x:Name="AfkFilterDevBtn" GroupName="AfkPluginFilter" Content="本地开发" Checked="AfkFilter_Changed" Style="{StaticResource NavTab}" Padding="10,5" FontSize="11.5" Margin="0" />
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBox x:Name="AfkSearchBox" Width="156" Height="30" FontSize="12" Padding="9,4" Margin="0,0,8,0"
+                                                     ToolTip="输入插件名称或 InternalName 实时搜索"
+                                                     TextChanged="AfkSearchBox_TextChanged" />
+                                            <Button Content="刷新列表" Style="{StaticResource SecondaryBtn}" Height="30" Padding="10,0" FontSize="11.5" Margin="0,0,6,0" Click="RefreshAfkPlugins_Click" />
+                                            <Button x:Name="AfkResetExtraBtn" Content="仅留核心" Style="{StaticResource SecondaryBtn}" Height="30" Padding="10,0" FontSize="11.5" Click="ResetAfkExtraKeep_Click" ToolTip="清空所有额外保留勾选，恢复仅保留 4 个收艇核心" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Grid Margin="2,8,0,0">
+                                        <TextBlock x:Name="AfkListSummaryText" Text="将保留 4 个核心插件 + 0 个额外插件" FontSize="11.5" Foreground="#89A0C4" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="AfkListLockHintText" HorizontalAlignment="Right" Text="A 游精简运行中：关闭总开关还原后即可修改保留列表" FontSize="11" Foreground="#F5C36A" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 插件保留白名单可视化开关列表 -->
+                            <Border Style="{StaticResource SettingCard}" Padding="14,12">
+                                <StackPanel>
+                                    <ItemsControl x:Name="AfkPluginsList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#121621" BorderBrush="{Binding RowBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,9" Margin="0,0,0,6">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="SemiBold" Foreground="#EFF4FC" VerticalAlignment="Center" />
+                                                                <TextBlock Text="{Binding InternalSubText}" FontSize="11" Foreground="#77859F" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding VersionText}" FontSize="10.5" Foreground="#697791" Margin="0,2,0,0" />
+                                                        </StackPanel>
+
+                                                        <Border Grid.Column="1" Background="{Binding SourceBg}" CornerRadius="5" Padding="7,2" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding SourceLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="{Binding SourceFg}" />
+                                                        </Border>
+
+                                                        <TextBlock Grid.Column="2" Text="{Binding NormalStateText}" FontSize="11" Foreground="{Binding NormalStateFg}" VerticalAlignment="Center" Margin="0,0,14,0" />
+
+                                                        <CheckBox Grid.Column="3"
+                                                                  Style="{StaticResource ToggleSwitch}"
+                                                                  IsChecked="{Binding IsKept, Mode=OneWay}"
+                                                                  IsEnabled="{Binding CanToggle}"
+                                                                  Tag="{Binding InternalName}"
+                                                                  ToolTip="{Binding ToggleTooltip}"
+                                                                  VerticalAlignment="Center"
+                                                                  Click="AfkPluginKeepToggle_Click" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <TextBlock x:Name="AfkEmptyListText"
+                                               Text="没有匹配的插件，请清空搜索关键词或切换筛选条件。"
+                                               FontSize="12" Foreground="#7A87A0" HorizontalAlignment="Center" Margin="0,12,0,12" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
 
                         <!-- PAGE 2: 冷启动设置 -->

@@ -88,6 +88,23 @@ public sealed class EarningsItemRowVm
     public string TotalText { get; init; } = string.Empty;
 }
 
+public sealed class AfkPluginRowVm
+{
+    public string InternalName { get; init; } = string.Empty;
+    public string DisplayName { get; init; } = string.Empty;
+    public string InternalSubText { get; init; } = string.Empty;
+    public string VersionText { get; init; } = string.Empty;
+    public string SourceLabel { get; init; } = string.Empty;
+    public MediaBrush SourceBg { get; init; } = System.Windows.Media.Brushes.Transparent;
+    public MediaBrush SourceFg { get; init; } = System.Windows.Media.Brushes.White;
+    public string NormalStateText { get; init; } = string.Empty;
+    public MediaBrush NormalStateFg { get; init; } = System.Windows.Media.Brushes.Gray;
+    public MediaBrush RowBorderBrush { get; init; } = System.Windows.Media.Brushes.Gray;
+    public bool IsKept { get; init; }
+    public bool CanToggle { get; init; }
+    public string ToggleTooltip { get; init; } = string.Empty;
+}
+
 public sealed class EarningsSessionRowVm
 {
     public string IndexLabel { get; init; } = string.Empty;
@@ -145,6 +162,8 @@ public partial class MainWindow : Window
     private static readonly MediaBrush BrushChartAvgLine = Freeze(MediaColor.FromRgb(88, 166, 255));
     private static readonly MediaBrush BrushChartBelowDot = Freeze(MediaColor.FromRgb(240, 138, 93));
     private static readonly MediaBrush BrushChartAboveDot = Freeze(MediaColor.FromRgb(74, 214, 141));
+    private static readonly MediaBrush BrushDevBadgeBg = Freeze(MediaColor.FromRgb(42, 31, 64));
+    private static readonly MediaBrush BrushDevBadgeFg = Freeze(MediaColor.FromRgb(196, 166, 255));
     private static readonly MediaBrush BrushOkBadgeBg = Freeze(MediaColor.FromRgb(26, 56, 40));
     private static readonly MediaBrush BrushMbBadgeBg = Freeze(MediaColor.FromRgb(24, 48, 72));
     private static readonly MediaBrush BrushMbBadgeFg = Freeze(MediaColor.FromRgb(105, 192, 255));
@@ -159,6 +178,8 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<EarningsSubRowVm> earningsSubRows = [];
     private readonly ObservableCollection<EarningsItemRowVm> earningsTopItems = [];
     private readonly ObservableCollection<EarningsSessionRowVm> earningsSessions = [];
+    private readonly ObservableCollection<AfkPluginRowVm> afkPluginRows = [];
+    private List<AfkPluginCandidate> cachedAfkCandidates = [];
     private LootDashboardReport? lastEarningsReport;
     private readonly DispatcherTimer tickTimer;
     private readonly DispatcherTimer savedToastTimer;
@@ -194,6 +215,7 @@ public partial class MainWindow : Window
         EarningsSubList.ItemsSource = earningsSubRows;
         EarningsTopItemsList.ItemsSource = earningsTopItems;
         EarningsSessionsList.ItemsSource = earningsSessions;
+        AfkPluginsList.ItemsSource = afkPluginRows;
 
         config = ConfigStore.Load();
         ConfigStore.Save(config);
@@ -283,6 +305,8 @@ public partial class MainWindow : Window
             earningsSubRows.Clear();
             earningsTopItems.Clear();
             earningsSessions.Clear();
+            afkPluginRows.Clear();
+            cachedAfkCandidates = [];
             EarningsChartCanvas?.Children.Clear();
             lastEarningsReport = null;
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
@@ -341,6 +365,8 @@ public partial class MainWindow : Window
             RefreshDoctorAudit();
         else if (NavEarnings.IsChecked == true)
             RefreshEarningsView(forceReload: true);
+        else if (NavAfkMode.IsChecked == true)
+            RefreshAfkPluginsList(reloadFromDisk: true);
     }
 
     private void LoadConfigToUi()
@@ -359,7 +385,6 @@ public partial class MainWindow : Window
         StartWithWindowsCheck.IsChecked = config.StartWithWindows;
         AutoCheckUpdateCheck.IsChecked = config.AutoCheckUpdate;
         UniversalisWorldBox.Text = config.UniversalisWorld;
-        AfkExtraKeepBox.Text = config.AfkExtraKeepPlugins;
     }
 
     private bool ReadUiToConfig(out string error)
@@ -398,7 +423,6 @@ public partial class MainWindow : Window
         config.StartWithWindows = StartWithWindowsCheck.IsChecked == true;
         config.AutoCheckUpdate = AutoCheckUpdateCheck.IsChecked == true;
         config.UniversalisWorld = UniversalisWorldBox.Text.Trim();
-        config.AfkExtraKeepPlugins = AfkExtraKeepBox.Text.Trim();
         return true;
     }
 
@@ -836,6 +860,7 @@ public partial class MainWindow : Window
         if (PageOverview == null) return;
         PageOverview.Visibility = NavOverview.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageEarnings.Visibility = NavEarnings.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageAfkMode.Visibility = NavAfkMode.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageColdStart.Visibility = NavColdStart.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageAlerts.Visibility = NavAlerts.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PageDoctor.Visibility = NavDoctor.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -844,6 +869,7 @@ public partial class MainWindow : Window
 
         PageHeaderTitle.Text = NavOverview.IsChecked == true ? "舰队概览"
             : NavEarnings.IsChecked == true ? "收益统计"
+            : NavAfkMode.IsChecked == true ? "A 游精简模式"
             : NavColdStart.IsChecked == true ? "冷启动设置"
             : NavAlerts.IsChecked == true ? "弹窗与自动化"
             : NavDoctor.IsChecked == true ? "配置体检与修复"
@@ -854,6 +880,11 @@ public partial class MainWindow : Window
             RefreshDoctorAudit();
         else if (NavEarnings.IsChecked == true)
             RefreshEarningsView(forceReload: true);
+        else if (NavAfkMode.IsChecked == true)
+        {
+            RefreshAfkModeUi();
+            RefreshAfkPluginsList(reloadFromDisk: true);
+        }
         else if (NavOverview.IsChecked == true)
             RefreshAfkModeUi();
     }
@@ -864,65 +895,241 @@ public partial class MainWindow : Window
         return afkModeActive ? $"A游精简中 · {tray}" : $"归航提醒 · {tray}";
     }
 
+    private void OpenAfkModePage_Click(object sender, RoutedEventArgs e)
+    {
+        NavAfkMode.IsChecked = true;
+    }
+
     private void RefreshAfkModeUi()
     {
         var st = AfkModeService.GetStatus();
         afkModeActive = st.IsActive;
         AfkModeToggle.IsChecked = st.IsActive;
-        AfkExtraKeepBox.IsEnabled = !st.IsActive;
+        if (AfkModePageToggle != null)
+            AfkModePageToggle.IsChecked = st.IsActive;
+        if (NavAfkDot != null)
+            NavAfkDot.Visibility = st.IsActive ? Visibility.Visible : Visibility.Collapsed;
+        if (AfkResetExtraBtn != null)
+            AfkResetExtraBtn.IsEnabled = !st.IsActive;
+        if (AfkListLockHintText != null)
+            AfkListLockHintText.Visibility = st.IsActive ? Visibility.Visible : Visibility.Collapsed;
+
+        var extras = AfkModeService.ParseExtraKeepPlugins(config.AfkExtraKeepPlugins);
+        var plannedKeep = AfkModeService.BuildKeepSet(extras);
 
         if (st.IsActive)
         {
             var actTime = st.ActivatedAtUnix > 0
                 ? DateTimeOffset.FromUnixTimeSeconds(st.ActivatedAtUnix).ToLocalTime().ToString("MM-dd HH:mm")
                 : "未知时间";
+            var badgeBg = Freeze(MediaColor.FromRgb(61, 46, 22));
+            var desc = $"已于 {actTime} 开启：仅保留 {st.KeepPlugins.Count} 个收艇插件（{string.Join(" / ", st.KeepPlugins)}），已安全备份并暂停 {st.DisabledBackupCount} 个其余插件；回归后关闭此开关即可一键精准还原。";
+
             AfkModeCard.BorderBrush = BrushWarnBorder;
-            AfkModeBadge.Background = Freeze(MediaColor.FromRgb(61, 46, 22));
+            AfkModeBadge.Background = badgeBg;
             AfkModeBadge.BorderBrush = BrushWarnBorder;
             AfkModeBadgeText.Text = "A 游精简中";
             AfkModeBadgeText.Foreground = BrushGoldText;
-            AfkModeDescText.Text = $"已于 {actTime} 开启：仅保留 {st.KeepPlugins.Count} 个收艇插件（{string.Join(" / ", st.KeepPlugins)}），已安全备份并暂停 {st.DisabledBackupCount} 个其余插件；回归后关闭此开关即可一键精准还原。";
+            AfkModeDescText.Text = desc;
+
+            if (AfkPageHeroCard != null)
+            {
+                AfkPageHeroCard.BorderBrush = BrushWarnBorder;
+                AfkPageBadge.Background = badgeBg;
+                AfkPageBadge.BorderBrush = BrushWarnBorder;
+                AfkPageBadgeText.Text = $"A 游精简中 · 仅留 {st.KeepPlugins.Count} 插件";
+                AfkPageBadgeText.Foreground = BrushGoldText;
+                AfkPageDescText.Text = desc;
+            }
         }
         else
         {
-            AfkModeCard.BorderBrush = BrushDefaultBorder;
-            AfkModeBadge.Background = Freeze(MediaColor.FromRgb(29, 38, 56));
-            AfkModeBadge.BorderBrush = Freeze(MediaColor.FromRgb(45, 58, 84));
-            AfkModeBadgeText.Text = st.DalamudConfigExists
-                ? $"正常模式 · {st.CurrentEnabledProfileCount} 插件"
-                : "正常模式";
-            AfkModeBadgeText.Foreground = Freeze(MediaColor.FromRgb(148, 166, 199));
+            var badgeBg = Freeze(MediaColor.FromRgb(29, 38, 56));
+            var badgeBorder = Freeze(MediaColor.FromRgb(45, 58, 84));
+            var badgeFg = Freeze(MediaColor.FromRgb(148, 166, 199));
             var devNote = st.CurrentEnabledDevCount > 0 ? $" + {st.CurrentEnabledDevCount} 个本地开发插件" : string.Empty;
-            AfkModeDescText.Text = st.DalamudConfigExists
-                ? $"当前启用 {st.CurrentEnabledProfileCount} 个常规插件{devNote}。开启后自动备份全部开关，仅留 4 个收艇核心，加速启动并防无关插件报错。"
-                : "开启后自动备份所有插件开关，仅保留 4 个收艇核心插件，加速冷启动并防止无关插件更新报错；关闭时一键精准还原。";
+            var extraNote = extras.Count > 0 ? $" + {extras.Count} 个额外自选" : string.Empty;
+            var desc = st.DalamudConfigExists
+                ? $"当前启用 {st.CurrentEnabledProfileCount} 个常规插件{devNote}。开启后自动备份全部开关，仅保留 4 个收艇核心{extraNote}，加速冷启动并防无关插件报错。"
+                : "开启后自动备份所有插件开关，仅保留 4 个收艇核心插件，加速冷启动并防无关插件报错；关闭时一键精准还原。";
+
+            AfkModeCard.BorderBrush = BrushDefaultBorder;
+            AfkModeBadge.Background = badgeBg;
+            AfkModeBadge.BorderBrush = badgeBorder;
+            AfkModeBadgeText.Text = st.DalamudConfigExists ? $"正常模式 · {st.CurrentEnabledProfileCount} 插件" : "正常模式";
+            AfkModeBadgeText.Foreground = badgeFg;
+            AfkModeDescText.Text = desc;
+
+            if (AfkPageHeroCard != null)
+            {
+                AfkPageHeroCard.BorderBrush = BrushDefaultBorder;
+                AfkPageBadge.Background = badgeBg;
+                AfkPageBadge.BorderBrush = badgeBorder;
+                AfkPageBadgeText.Text = st.DalamudConfigExists ? $"正常模式 · {st.CurrentEnabledProfileCount} 插件" : "正常模式";
+                AfkPageBadgeText.Foreground = badgeFg;
+                AfkPageDescText.Text = desc;
+            }
+        }
+
+        if (AfkListSummaryText != null)
+        {
+            var activeKeepCount = st.IsActive ? st.KeepPlugins.Count : plannedKeep.Count;
+            var extraCount = Math.Max(0, activeKeepCount - AfkModeService.CoreKeepPlugins.Length);
+            AfkListSummaryText.Text = st.IsActive
+                ? $"当前精简态已保留 {AfkModeService.CoreKeepPlugins.Length} 个核心 + {extraCount} 个额外插件（共 {activeKeepCount} 个）"
+                : $"开启后将保留 {AfkModeService.CoreKeepPlugins.Length} 个收艇核心 + {extraCount} 个额外自选（共 {activeKeepCount} 个），其余全部暂禁备份";
         }
 
         SidebarStatusSub.Text = BuildSidebarStatusSub();
     }
 
-    private void AfkExtraKeepBox_LostFocus(object sender, RoutedEventArgs e)
+    private void RefreshAfkPluginsList(bool reloadFromDisk)
     {
-        if (isInitializingUi || afkModeActive) return;
-        var trimmed = AfkExtraKeepBox.Text.Trim();
-        if (!string.Equals(config.AfkExtraKeepPlugins, trimmed, StringComparison.Ordinal))
+        if (AfkPluginsList == null) return;
+
+        var extras = AfkModeService.ParseExtraKeepPlugins(config.AfkExtraKeepPlugins);
+        if (reloadFromDisk || cachedAfkCandidates.Count == 0)
+            cachedAfkCandidates = AfkModeService.ListAllPlugins(extras);
+
+        var keepSet = afkModeActive
+            ? new HashSet<string>(AfkModeService.GetStatus().KeepPlugins, StringComparer.OrdinalIgnoreCase)
+            : AfkModeService.BuildKeepSet(extras);
+
+        var keyword = (AfkSearchBox?.Text ?? string.Empty).Trim();
+        var filterKept = AfkFilterKeptBtn?.IsChecked == true;
+        var filterEnabled = AfkFilterEnabledBtn?.IsChecked == true;
+        var filterDev = AfkFilterDevBtn?.IsChecked == true;
+
+        var filtered = cachedAfkCandidates.Where(c =>
         {
-            config.AfkExtraKeepPlugins = trimmed;
-            ConfigStore.Save(config);
-            ShowSavedBadge();
+            var kept = c.IsCore || keepSet.Contains(c.InternalName);
+            if (filterKept && !kept) return false;
+            if (filterEnabled && !c.IsNormallyEnabled) return false;
+            if (filterDev && !c.IsDevPlugin) return false;
+            if (!string.IsNullOrEmpty(keyword))
+            {
+                var hit = c.DisplayName.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                    || c.InternalName.Contains(keyword, StringComparison.OrdinalIgnoreCase);
+                if (!hit) return false;
+            }
+            return true;
+        })
+        .OrderByDescending(c => c.IsCore)
+        .ThenByDescending(c => c.IsCore || keepSet.Contains(c.InternalName))
+        .ThenByDescending(c => c.IsNormallyEnabled)
+        .ThenBy(c => c.InternalName, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+        afkPluginRows.Clear();
+        foreach (var c in filtered)
+        {
+            var kept = c.IsCore || keepSet.Contains(c.InternalName);
+            var showSub = !string.Equals(c.DisplayName, c.InternalName, StringComparison.OrdinalIgnoreCase);
+
+            string srcLabel;
+            MediaBrush srcBg;
+            MediaBrush srcFg;
+            if (c.IsCore)
+            {
+                srcLabel = "核心必留";
+                srcBg = BrushOkBadgeBg;
+                srcFg = BrushReadyText;
+            }
+            else if (c.IsDevPlugin)
+            {
+                srcLabel = "本地开发";
+                srcBg = BrushDevBadgeBg;
+                srcFg = BrushDevBadgeFg;
+            }
+            else
+            {
+                srcLabel = "常规插件";
+                srcBg = BrushMbBadgeBg;
+                srcFg = BrushMbBadgeFg;
+            }
+
+            var canToggle = !c.IsCore && !afkModeActive;
+            var tooltip = c.IsCore
+                ? "收艇核心插件，A 游精简模式下始终保持启用"
+                : (afkModeActive
+                    ? "当前正处于 A 游精简模式，关闭总开关还原后即可调整保留列表"
+                    : (kept ? "点击取消保留（开启 A 游模式时将暂禁并备份）" : "点击开启保留（开启 A 游模式时将继续启用此插件）"));
+
+            afkPluginRows.Add(new AfkPluginRowVm
+            {
+                InternalName = c.InternalName,
+                DisplayName = c.DisplayName,
+                InternalSubText = showSub ? $"({c.InternalName})" : string.Empty,
+                VersionText = string.IsNullOrWhiteSpace(c.Version) ? "版本未知" : (c.IsDevPlugin ? "本地开发 DLL" : $"v{c.Version}"),
+                SourceLabel = srcLabel,
+                SourceBg = srcBg,
+                SourceFg = srcFg,
+                NormalStateText = c.IsNormallyEnabled ? "平时已启用" : "平时未启用",
+                NormalStateFg = c.IsNormallyEnabled ? BrushReadyText : BrushDeltaFlatFg,
+                RowBorderBrush = kept ? (c.IsCore ? BrushReadyBorder : BrushWarnBorder) : BrushDefaultBorder,
+                IsKept = kept,
+                CanToggle = canToggle,
+                ToggleTooltip = tooltip
+            });
         }
+
+        AfkEmptyListText.Visibility = afkPluginRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void AfkFilter_Changed(object sender, RoutedEventArgs e)
+    {
+        if (isInitializingUi || AfkPluginsList == null) return;
+        RefreshAfkPluginsList(reloadFromDisk: false);
+    }
+
+    private void AfkSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (isInitializingUi || AfkPluginsList == null) return;
+        RefreshAfkPluginsList(reloadFromDisk: false);
+    }
+
+    private void RefreshAfkPlugins_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshAfkModeUi();
+        RefreshAfkPluginsList(reloadFromDisk: true);
+        ShowSavedBadge();
+    }
+
+    private void ResetAfkExtraKeep_Click(object sender, RoutedEventArgs e)
+    {
+        if (afkModeActive) return;
+        config.AfkExtraKeepPlugins = string.Empty;
+        ConfigStore.Save(config);
+        RefreshAfkModeUi();
+        RefreshAfkPluginsList(reloadFromDisk: false);
+        ShowSavedBadge();
+    }
+
+    private void AfkPluginKeepToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (afkModeActive || sender is not System.Windows.Controls.CheckBox cb || cb.Tag is not string internalName)
+            return;
+
+        var extras = new HashSet<string>(AfkModeService.ParseExtraKeepPlugins(config.AfkExtraKeepPlugins), StringComparer.OrdinalIgnoreCase);
+        if (cb.IsChecked == true)
+            extras.Add(internalName);
+        else
+            extras.Remove(internalName);
+
+        config.AfkExtraKeepPlugins = string.Join(",", extras.OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
+        ConfigStore.Save(config);
+        RefreshAfkModeUi();
+        RefreshAfkPluginsList(reloadFromDisk: false);
+        ShowSavedBadge();
     }
 
     private void AfkModeToggle_Click(object sender, RoutedEventArgs e)
     {
-        var wantEnable = AfkModeToggle.IsChecked == true;
+        var wantEnable = sender is System.Windows.Controls.CheckBox cb && cb.IsChecked == true;
         var st = AfkModeService.GetStatus();
 
         if (wantEnable)
         {
-            config.AfkExtraKeepPlugins = AfkExtraKeepBox.Text.Trim();
-            ConfigStore.Save(config);
-
             var extras = AfkModeService.ParseExtraKeepPlugins(config.AfkExtraKeepPlugins);
             var keepList = AfkModeService.BuildKeepSet(extras);
             var devHint = st.CurrentEnabledDevCount > 0 ? $" 及 {st.CurrentEnabledDevCount} 个本地开发插件" : string.Empty;
@@ -931,7 +1138,7 @@ public partial class MainWindow : Window
                 this,
                 $"确定开启「一键 A 游精简模式」吗？\n\n" +
                 $"• 将完整备份当前 {st.CurrentEnabledProfileCount} 个常规插件{devHint}的启用状态；\n" +
-                $"• 仅保留以下插件启用：{string.Join("、", keepList)}；\n" +
+                $"• 仅保留以下 {keepList.Count} 个插件启用：{string.Join("、", keepList)}；\n" +
                 $"• 其余所有非必要插件将暂时禁用，回归后关闭此开关即可一键精准还原。\n\n" +
                 $"（操作前请确保 FF14 已关闭）",
                 "确认开启一键 A 游精简模式",
@@ -949,6 +1156,8 @@ public partial class MainWindow : Window
                 AppendLog($"[A游模式] {line}");
 
             RefreshAfkModeUi();
+            if (NavAfkMode.IsChecked == true)
+                RefreshAfkPluginsList(reloadFromDisk: true);
             if (NavDoctor.IsChecked == true)
                 RefreshDoctorAudit();
 
@@ -985,6 +1194,8 @@ public partial class MainWindow : Window
                 AppendLog($"[A游模式] {line}");
 
             RefreshAfkModeUi();
+            if (NavAfkMode.IsChecked == true)
+                RefreshAfkPluginsList(reloadFromDisk: true);
             if (NavDoctor.IsChecked == true)
                 RefreshDoctorAudit();
 

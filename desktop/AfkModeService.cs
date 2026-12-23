@@ -52,6 +52,17 @@ public sealed class AfkModeStatus
     public bool DalamudConfigExists { get; init; }
 }
 
+public sealed class AfkPluginCandidate
+{
+    public string InternalName { get; init; } = string.Empty;
+    public string DisplayName { get; init; } = string.Empty;
+    public string Version { get; init; } = string.Empty;
+    public bool IsCore { get; init; }
+    public bool IsDevPlugin { get; init; }
+    public bool IsNormallyEnabled { get; init; }
+    public bool IsKept { get; init; }
+}
+
 public sealed record AfkModeOperationResult(
     bool Success,
     bool IsNowActive,
@@ -165,6 +176,122 @@ public static class AfkModeService
             TotalInstalledPluginCount = installedCount,
             DalamudConfigExists = dcExists
         };
+    }
+
+    /// <summary>
+    /// 扫描本机全部已装常规插件与本地开发插件，供桌面端可视化开关列表选择“额外保留”。
+    /// </summary>
+    public static List<AfkPluginCandidate> ListAllPlugins(
+        IEnumerable<string>? extraKeepPlugins,
+        AfkModePaths? paths = null)
+    {
+        paths ??= AfkModePaths.Default;
+        var backup = TryLoadBackup(paths.BackupPath);
+        var keepSet = backup != null
+            ? new HashSet<string>(backup.KeepPlugins, StringComparer.OrdinalIgnoreCase)
+            : BuildKeepSet(extraKeepPlugins);
+        var coreSet = new HashSet<string>(CoreKeepPlugins, StringComparer.OrdinalIgnoreCase);
+
+        var installedMap = ScanLatestInstalledManifests(paths.InstalledPluginsDir);
+        var byName = new Dictionary<string, (string DisplayName, string Version, bool IsDev, bool NormallyEnabled)>(StringComparer.OrdinalIgnoreCase);
+
+        // 1. 从 installedPlugins 读取友好显示名、版本与默认状态
+        foreach (var entry in installedMap.Values)
+        {
+            var normallyEnabled = backup != null && backup.InstalledManifestStates.TryGetValue(entry.FolderName, out var origDis)
+                ? !origDis
+                : !entry.Disabled;
+            byName[entry.InternalName] = (entry.DisplayName, entry.Version, false, normallyEnabled);
+        }
+
+        // 2. 用 DefaultProfile 的原始/当前状态覆盖常规插件是否平时启用
+        if (backup != null)
+        {
+            foreach (var p in backup.ProfilePluginStates)
+            {
+                if (string.IsNullOrWhiteSpace(p.InternalName)) continue;
+                if (byName.TryGetValue(p.InternalName, out var cur))
+                    byName[p.InternalName] = (cur.DisplayName, cur.Version, cur.IsDev, p.OriginalIsEnabled);
+                else
+                    byName[p.InternalName] = (p.InternalName, string.Empty, false, p.OriginalIsEnabled);
+            }
+
+            foreach (var kv in backup.DevLocationStates)
+            {
+                var devName = InferPluginNameFromDllPath(kv.Key);
+                if (string.IsNullOrWhiteSpace(devName)) continue;
+                if (byName.TryGetValue(devName, out var cur))
+                    byName[devName] = (cur.DisplayName, cur.Version, cur.IsDev || !installedMap.ContainsKey(devName), cur.NormallyEnabled || kv.Value);
+                else
+                    byName[devName] = (devName, "本地开发", true, kv.Value);
+            }
+        }
+        else if (File.Exists(paths.DalamudConfigPath))
+        {
+            try
+            {
+                var root = JsonNode.Parse(SubDataReader.ReadAllTextShared(paths.DalamudConfigPath))?.AsObject();
+                if (root != null)
+                {
+                    if (root["DefaultProfile"]?["Plugins"]?["$values"] is JsonArray defPlugins)
+                    {
+                        foreach (var item in defPlugins)
+                        {
+                            if (item is not JsonObject obj) continue;
+                            var name = obj["InternalName"]?.GetValue<string>();
+                            if (string.IsNullOrWhiteSpace(name)) continue;
+                            var enabled = obj["IsEnabled"]?.GetValue<bool>() == true;
+                            if (byName.TryGetValue(name, out var cur))
+                                byName[name] = (cur.DisplayName, cur.Version, cur.IsDev, enabled);
+                            else
+                                byName[name] = (name, string.Empty, false, enabled);
+                        }
+                    }
+
+                    if (root["DevPluginLoadLocations"]?["$values"] is JsonArray devLocs)
+                    {
+                        foreach (var item in devLocs)
+                        {
+                            if (item is not JsonObject obj) continue;
+                            var path = obj["Path"]?.GetValue<string>();
+                            if (string.IsNullOrWhiteSpace(path)) continue;
+                            var enabled = obj["IsEnabled"]?.GetValue<bool>() == true;
+                            var devName = InferPluginNameFromDllPath(path);
+                            if (string.IsNullOrWhiteSpace(devName)) continue;
+                            if (byName.TryGetValue(devName, out var cur))
+                                byName[devName] = (cur.DisplayName, cur.Version, cur.IsDev || !installedMap.ContainsKey(devName), cur.NormallyEnabled || enabled);
+                            else
+                                byName[devName] = (devName, "本地开发", true, enabled);
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        // 确保 4 个核心收艇插件始终出现在列表顶部
+        foreach (var core in CoreKeepPlugins)
+        {
+            if (!byName.ContainsKey(core))
+                byName[core] = (core, string.Empty, false, false);
+        }
+
+        return byName
+            .Select(kv => new AfkPluginCandidate
+            {
+                InternalName = kv.Key,
+                DisplayName = string.IsNullOrWhiteSpace(kv.Value.DisplayName) ? kv.Key : kv.Value.DisplayName,
+                Version = kv.Value.Version,
+                IsCore = coreSet.Contains(kv.Key),
+                IsDevPlugin = kv.Value.IsDev,
+                IsNormallyEnabled = kv.Value.NormallyEnabled,
+                IsKept = coreSet.Contains(kv.Key) || keepSet.Contains(kv.Key)
+            })
+            .OrderByDescending(x => x.IsCore)
+            .ThenByDescending(x => x.IsKept)
+            .ThenByDescending(x => x.IsNormallyEnabled)
+            .ThenBy(x => x.InternalName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     public static AfkModeOperationResult EnableAfkMode(
@@ -580,7 +707,7 @@ public static class AfkModeService
         return list;
     }
 
-    private sealed record InstalledManifestInfo(string FolderName, string InternalName, string ManifestPath, bool Disabled);
+    private sealed record InstalledManifestInfo(string FolderName, string InternalName, string DisplayName, string Version, string ManifestPath, bool Disabled);
 
     private static Dictionary<string, InstalledManifestInfo> ScanLatestInstalledManifests(string installedPluginsDir)
     {
@@ -617,8 +744,12 @@ public static class AfkModeService
                 var internalName = node["InternalName"]?.GetValue<string>();
                 if (string.IsNullOrWhiteSpace(internalName))
                     internalName = folderName;
+                var displayName = node["Name"]?.GetValue<string>();
+                if (string.IsNullOrWhiteSpace(displayName))
+                    displayName = internalName;
+                var ver = node["AssemblyVersion"]?.GetValue<string>() ?? Path.GetFileName(latestVerDir);
                 var disabled = node["Disabled"]?.GetValue<bool>() == true;
-                result[folderName] = new InstalledManifestInfo(folderName, internalName, manifestPath, disabled);
+                result[folderName] = new InstalledManifestInfo(folderName, internalName, displayName, ver, manifestPath, disabled);
             }
             catch { }
         }

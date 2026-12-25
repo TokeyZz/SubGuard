@@ -26,7 +26,7 @@ public sealed class ManagerConfig
 
     // 模块 A（桌面端房屋防拆提醒）
     public bool EnableDesktopHousingReminder { get; set; } = true;
-    public int DesktopHousingWarnDays { get; set; } = 15;
+    public int DesktopHousingWarnDays { get; set; } = 20;
     public string LastHousingReminderDate { get; set; } = string.Empty;
 
     private static string DetectDefaultLauncherPath()

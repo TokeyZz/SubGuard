@@ -890,7 +890,7 @@ public sealed class UiWindows
 
         var warnDays = plugin.Config.HousingWarnDays;
         ImGui.SetNextItemWidth(100f);
-        if (ImGui.InputInt("提前提醒阈值（剩余 ≤ 天数，默认 15 天）", ref warnDays))
+        if (ImGui.InputInt("提前提醒阈值（剩余 ≤ 天数，默认 20 天 = 满 25 天未进屋）", ref warnDays))
         {
             plugin.Config.HousingWarnDays = Math.Clamp(warnDays, 1, 44);
             cfgChanged = true;
@@ -987,7 +987,7 @@ public sealed class UiWindows
 
         var afterDays = plugin.Config.PersonalHouseAutoVisitAfterDays;
         ImGui.SetNextItemWidth(100f);
-        if (ImGui.InputInt("距上次进个人房满多少天触发自动保房（默认 30 天）", ref afterDays))
+        if (ImGui.InputInt("距上次进个人房满多少天触发自动保房（默认 25 天，早于官方 30 天短信）", ref afterDays))
         {
             plugin.Config.PersonalHouseAutoVisitAfterDays = Math.Clamp(afterDays, 1, 44);
             cfgChanged = true;

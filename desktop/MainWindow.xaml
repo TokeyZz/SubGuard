@@ -1047,9 +1047,9 @@
                                     <Grid>
                                         <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
                                             <TextBlock Text="提前预警天数（天）" FontSize="13" Foreground="#E4EBF7" />
-                                            <TextBlock Text="剩余天数小于等于该值时触发预警与侧边栏橙点提示（默认 15 天，对应满 30 天未进屋）" FontSize="11.5" Foreground="#7A87A0" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                            <TextBlock Text="剩余天数小于等于该值时触发预警与侧边栏橙点提示（默认 20 天，对应满 25 天未进屋，早于官方 30 天短信）" FontSize="11.5" Foreground="#7A87A0" Margin="0,2,0,0" TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <TextBox x:Name="DesktopHousingWarnDaysBox" HorizontalAlignment="Right" Width="90" Text="15" LostFocus="AutoSaveToggle_Changed" />
+                                        <TextBox x:Name="DesktopHousingWarnDaysBox" HorizontalAlignment="Right" Width="90" Text="20" LostFocus="AutoSaveToggle_Changed" />
                                     </Grid>
                                 </StackPanel>
                             </Border>

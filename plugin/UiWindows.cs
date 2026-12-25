@@ -22,6 +22,7 @@ public sealed class UiWindows
     public void Draw()
     {
         DrawAlertPopup();
+        DrawHousingAlertPopup();
         DrawRunningOverlay();
         if (MainWindowVisible)
             DrawMainWindow();
@@ -113,11 +114,89 @@ public sealed class UiWindows
     }
 
     /// <summary>
-    /// 正在自动回工房/收艇时的紧凑状态浮条，随时可点急停。
+    /// 模块 A：房屋到期/官方拆房预警游戏内弹窗（与潜水艇弹窗独立，不抢焦点）。
+    /// </summary>
+    private void DrawHousingAlertPopup()
+    {
+        if (!plugin.Housing.ShouldShowInGameReminder(out var warnings))
+            return;
+
+        var viewport = ImGui.GetMainViewport();
+        var initPos = new Vector2(viewport.WorkPos.X + viewport.WorkSize.X - 460f, viewport.WorkPos.Y + 260f);
+        ImGui.SetNextWindowPos(initPos, ImGuiCond.FirstUseEver);
+        ImGui.SetNextWindowSizeConstraints(new Vector2(410f, 0f), new Vector2(540f, 440f));
+
+        var hasCritical = warnings.Any(w => w.Level == HousingAlertLevel.Critical);
+        ImGui.PushStyleColor(ImGuiCol.Border, hasCritical
+            ? new Vector4(0.95f, 0.34f, 0.36f, 0.96f)
+            : new Vector4(0.96f, 0.68f, 0.22f, 0.95f));
+        ImGui.PushStyleColor(ImGuiCol.TitleBg, hasCritical
+            ? new Vector4(0.45f, 0.12f, 0.14f, 0.95f)
+            : new Vector4(0.42f, 0.26f, 0.06f, 0.95f));
+        ImGui.PushStyleColor(ImGuiCol.TitleBgActive, hasCritical
+            ? new Vector4(0.58f, 0.16f, 0.18f, 0.98f)
+            : new Vector4(0.55f, 0.34f, 0.08f, 0.98f));
+
+        var flags = ImGuiWindowFlags.NoCollapse
+                  | ImGuiWindowFlags.AlwaysAutoResize
+                  | ImGuiWindowFlags.NoFocusOnAppearing;
+
+        if (ImGui.Begin("房屋防拆提醒###SubGuardHousingAlertPopup", flags))
+        {
+            var title = plugin.Housing.IsTestAlertActive
+                ? $"[测试预览] 有 {warnings.Count} 处房屋需要进屋保房！"
+                : $"有 {warnings.Count} 处房屋接近自动拆除期限！";
+            ImGui.TextColored(hasCritical
+                ? new Vector4(1.0f, 0.55f, 0.55f, 1.0f)
+                : new Vector4(1.0f, 0.84f, 0.40f, 1.0f), title);
+            ImGui.Separator();
+
+            foreach (var w in warnings.Take(6))
+            {
+                var remText = w.DaysRemaining.HasValue ? $"剩余约 {w.DaysRemaining.Value:F1} 天" : "待确认";
+                var tag = w.Estate.HasActiveOfficialNotice() ? "[官方拆房预警]" : "[本地进屋计时]";
+                ImGui.BulletText($"{w.Estate.EstateTypeDisplay} · {w.Estate.AddressDisplay} ({w.CharacterDisplay}) — {remText} {tag}");
+            }
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            var canAutoVisitNow = plugin.Config.EnablePersonalHouseAutoVisit
+                && warnings.Any(w => w.IsCurrentCharacter && w.Estate.EstateType == "Personal");
+            if (canAutoVisitNow)
+            {
+                ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.16f, 0.56f, 0.28f, 1.0f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.22f, 0.68f, 0.36f, 1.0f));
+                ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.12f, 0.45f, 0.22f, 1.0f));
+                if (ImGui.Button("一键前往个人房保房", new Vector2(150f, 28f)))
+                {
+                    plugin.Housing.IsTestAlertActive = false;
+                    plugin.HousingAutoVisit.StartAutoVisit(isManualTest: true);
+                }
+                ImGui.PopStyleColor(3);
+                ImGui.SameLine();
+            }
+
+            if (ImGui.Button("打开任务情报 (Ctrl+U)", new Vector2(150f, 28f)))
+                plugin.Housing.OpenTimersWindow();
+
+            ImGui.SameLine();
+            if (ImGui.Button("今天不再提醒", new Vector2(105f, 28f)))
+                plugin.Housing.DismissReminderForToday();
+        }
+        ImGui.End();
+        ImGui.PopStyleColor(3);
+    }
+
+    /// <summary>
+    /// 正在自动回工房/收艇或自动保房时的紧凑状态浮条，随时可点急停。
     /// </summary>
     private void DrawRunningOverlay()
     {
-        if (plugin.Stage == AutoCollectStage.Idle)
+        var subBusy = plugin.Stage != AutoCollectStage.Idle;
+        var houseBusy = plugin.HousingAutoVisit.IsBusy;
+        if (!subBusy && !houseBusy)
             return;
 
         var viewport = ImGui.GetMainViewport();
@@ -127,9 +206,14 @@ public sealed class UiWindows
                   | ImGuiWindowFlags.AlwaysAutoResize
                   | ImGuiWindowFlags.NoFocusOnAppearing;
 
-        if (ImGui.Begin("SubGuard 自动收艇中###SubGuardRunningOverlay", flags))
+        var winTitle = houseBusy && !subBusy
+            ? "SubGuard 个人房自动保房中###SubGuardRunningOverlay"
+            : "SubGuard 自动收艇中###SubGuardRunningOverlay";
+        var statusMsg = houseBusy ? plugin.HousingAutoVisit.StageMessage : plugin.StageMessage;
+
+        if (ImGui.Begin(winTitle, flags))
         {
-            ImGui.TextColored(new Vector4(0.45f, 0.90f, 0.55f, 1.0f), plugin.StageMessage);
+            ImGui.TextColored(new Vector4(0.45f, 0.90f, 0.55f, 1.0f), statusMsg);
             ImGui.Spacing();
 
             ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.72f, 0.18f, 0.18f, 1.0f));
@@ -164,6 +248,12 @@ public sealed class UiWindows
             if (ImGui.BeginTabItem("收益统计"))
             {
                 DrawEarningsTab();
+                ImGui.EndTabItem();
+            }
+
+            if (ImGui.BeginTabItem("房屋保房"))
+            {
+                DrawHousingTab();
                 ImGui.EndTabItem();
             }
 
@@ -772,6 +862,189 @@ public sealed class UiWindows
                 return ((padded + step - 1) / step) * step;
         }
         return ((padded + 999_999) / 1_000_000) * 1_000_000;
+    }
+
+    private void DrawHousingTab()
+    {
+        var cfgChanged = false;
+        var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        // ===== 模块 A：房屋过期监控与双端提醒（完全独立，不依赖模块 B） =====
+        ImGui.TextColored(new Vector4(0.98f, 0.82f, 0.36f, 1.0f), "模块 A · 房屋保房监控与提醒（独立模块）");
+        ImGui.Separator();
+
+        var enableMon = plugin.Config.EnableHousingMonitor;
+        if (ImGui.Checkbox("启用房屋保房状态监控与双端同步", ref enableMon))
+        {
+            plugin.Config.EnableHousingMonitor = enableMon;
+            cfgChanged = true;
+        }
+
+        ImGui.SameLine();
+        var enableRem = plugin.Config.EnableHousingInGameReminder;
+        if (ImGui.Checkbox("到期前游戏内弹窗提醒", ref enableRem))
+        {
+            plugin.Config.EnableHousingInGameReminder = enableRem;
+            cfgChanged = true;
+        }
+
+        var warnDays = plugin.Config.HousingWarnDays;
+        ImGui.SetNextItemWidth(100f);
+        if (ImGui.InputInt("提前提醒阈值（剩余 ≤ 天数，默认 15 天）", ref warnDays))
+        {
+            plugin.Config.HousingWarnDays = Math.Clamp(warnDays, 1, 44);
+            cfgChanged = true;
+        }
+
+        if (ImGui.Button("刷新名下房产", new Vector2(110f, 26f)))
+            plugin.Housing.ForceScanNow();
+        ImGui.SameLine();
+        if (ImGui.Button("打开任务情报 (Ctrl+U)", new Vector2(155f, 26f)))
+            plugin.Housing.OpenTimersWindow();
+        ImGui.SameLine();
+        if (ImGui.Button("测试房屋提醒弹窗", new Vector2(130f, 26f)))
+            plugin.Housing.IsTestAlertActive = true;
+
+        ImGui.Spacing();
+        ImGui.TextDisabled("说明：FF14 满 30 天未进屋后官方才会在任务情报显示倒计时；此前由本机自动记录每次走进室内并倒数 45 天。");
+        ImGui.Spacing();
+
+        if (plugin.Housing.Store.Characters.Count == 0 || plugin.Housing.Store.Characters.Values.All(c => c.Estates.Count == 0))
+        {
+            ImGui.TextWrapped("暂未扫描到名下房屋。登录拥有个人房/部队房的角色后约 5 秒会自动识别，或点击上方「刷新名下房产」。");
+        }
+        else
+        {
+            foreach (var (charKey, ch) in plugin.Housing.Store.Characters)
+            {
+                if (ch.Estates.Count == 0) continue;
+                var header = string.IsNullOrEmpty(ch.WorldName) ? ch.Name : $"{ch.Name} @ {ch.WorldName}";
+                ImGui.TextColored(new Vector4(0.95f, 0.85f, 0.45f, 1.0f), header);
+
+                foreach (var est in ch.Estates)
+                {
+                    ImGui.PushID($"{charKey}_{est.EstateKey}");
+                    var level = est.GetAlertLevel(nowUnix, plugin.Config.HousingWarnDays);
+                    var rem = est.GetEstimatedDaysRemaining(nowUnix);
+
+                    var statusCol = level switch
+                    {
+                        HousingAlertLevel.Critical => new Vector4(1.0f, 0.42f, 0.44f, 1.0f),
+                        HousingAlertLevel.Warning => new Vector4(1.0f, 0.78f, 0.30f, 1.0f),
+                        HousingAlertLevel.Normal => new Vector4(0.38f, 0.92f, 0.54f, 1.0f),
+                        HousingAlertLevel.Paused => new Vector4(0.66f, 0.72f, 0.84f, 1.0f),
+                        _ => new Vector4(0.55f, 0.78f, 1.0f, 1.0f)
+                    };
+
+                    string statusText;
+                    if (est.DemolitionPaused)
+                        statusText = "已标记官方暂停拆房";
+                    else if (est.HasActiveOfficialNotice())
+                        statusText = $"[官方拆房准备] 剩余约 {rem ?? 0:F1} 天";
+                    else if (rem.HasValue)
+                    {
+                        var lastStr = DateTimeOffset.FromUnixTimeSeconds(est.LastVisitedInsideUnix).ToLocalTime().ToString("MM-dd HH:mm");
+                        statusText = $"剩余约 {rem.Value:F1} 天（上次进屋 {lastStr}）";
+                    }
+                    else
+                        statusText = "待首次进屋校准（进一次室内开始 45 天倒计时）";
+
+                    ImGui.BulletText($"[{est.EstateTypeDisplay}] {est.AddressDisplay}");
+                    ImGui.SameLine();
+                    ImGui.TextColored(statusCol, $"— {statusText}");
+                    if (est.HasActiveOfficialNotice() && !string.IsNullOrEmpty(est.OfficialNoticeText) && ImGui.IsItemHovered())
+                        ImGui.SetTooltip($"捕获到的官方提示：{est.OfficialNoticeText}");
+
+                    ImGui.Indent(16f);
+                    if (ImGui.SmallButton("校准为今日已进屋"))
+                        plugin.Housing.ManualCheckIn(charKey, est.EstateKey);
+                    ImGui.SameLine();
+                    if (ImGui.SmallButton(est.DemolitionPaused ? "恢复计时" : "标记官方暂停"))
+                        plugin.Housing.TogglePauseDemolition(charKey, est.EstateKey);
+                    ImGui.Unindent(16f);
+                    ImGui.PopID();
+                }
+            }
+        }
+
+        ImGui.Spacing();
+        ImGui.Separator();
+        ImGui.Spacing();
+
+        // ===== 模块 B：个人房自动顺路保房（完全独立可选，关闭不影响模块 A） =====
+        ImGui.TextColored(new Vector4(0.55f, 0.85f, 1.0f, 1.0f), "模块 B · 个人房自动顺路保房（独立实验模块 · 可随时单独关闭）");
+        ImGui.TextDisabled("说明：关闭下方开关仅禁用自动传送进门，不影响上方房屋监控与双端过期提醒。部队房因日常自动收艇无需额外保房。");
+        ImGui.Separator();
+
+        var enableAutoVisit = plugin.Config.EnablePersonalHouseAutoVisit;
+        if (ImGui.Checkbox("启用个人房自动顺路保房", ref enableAutoVisit))
+        {
+            plugin.Config.EnablePersonalHouseAutoVisit = enableAutoVisit;
+            cfgChanged = true;
+        }
+
+        ImGui.BeginDisabled(!plugin.Config.EnablePersonalHouseAutoVisit);
+
+        var afterDays = plugin.Config.PersonalHouseAutoVisitAfterDays;
+        ImGui.SetNextItemWidth(100f);
+        if (ImGui.InputInt("距上次进个人房满多少天触发自动保房（默认 30 天）", ref afterDays))
+        {
+            plugin.Config.PersonalHouseAutoVisitAfterDays = Math.Clamp(afterDays, 1, 44);
+            cfgChanged = true;
+        }
+
+        var onCold = plugin.Config.PersonalHouseAutoVisitOnColdStart;
+        if (ImGui.Checkbox("冷启动收完艇后，自动顺路进个人房室内再退出游戏（推荐）", ref onCold))
+        {
+            plugin.Config.PersonalHouseAutoVisitOnColdStart = onCold;
+            cfgChanged = true;
+        }
+
+        var onManual = plugin.Config.PersonalHouseAutoVisitOnManualCollect;
+        if (ImGui.Checkbox("平时手玩收完艇后也自动顺路前往个人房（默认关闭，防打断游玩）", ref onManual))
+        {
+            plugin.Config.PersonalHouseAutoVisitOnManualCollect = onManual;
+            cfgChanged = true;
+        }
+
+        ImGui.Spacing();
+        ImGui.BeginDisabled(plugin.HousingAutoVisit.IsBusy);
+        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.16f, 0.52f, 0.32f, 1.0f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.22f, 0.64f, 0.40f, 1.0f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.12f, 0.42f, 0.25f, 1.0f));
+        if (ImGui.Button("立即测试自动进个人房保房 (/sg house)", new Vector2(250f, 28f)))
+            plugin.HousingAutoVisit.StartAutoVisit(isManualTest: true);
+        ImGui.PopStyleColor(3);
+        ImGui.EndDisabled();
+
+        if (plugin.HousingAutoVisit.IsBusy)
+        {
+            ImGui.SameLine();
+            if (ImGui.Button("急停保房", new Vector2(86f, 28f)))
+                plugin.HousingAutoVisit.EmergencyStop("用户手动急停保房");
+        }
+
+        ImGui.EndDisabled();
+
+        ImGui.Spacing();
+        if (plugin.HousingAutoVisit.IsBusy)
+        {
+            ImGui.TextColored(new Vector4(0.45f, 0.90f, 0.55f, 1.0f), $"当前保房进度：{plugin.HousingAutoVisit.StageMessage}");
+        }
+        else if (plugin.Housing.Store.LastAutoVisitAtUnix > 0)
+        {
+            var lastAvStr = DateTimeOffset.FromUnixTimeSeconds(plugin.Housing.Store.LastAutoVisitAtUnix).ToLocalTime().ToString("MM-dd HH:mm");
+            var avCol = plugin.Housing.Store.LastAutoVisitSuccess
+                ? new Vector4(0.45f, 0.90f, 0.55f, 1.0f)
+                : new Vector4(1.0f, 0.55f, 0.45f, 1.0f);
+            ImGui.TextColored(avCol, $"最近自动保房 ({lastAvStr})：{plugin.Housing.Store.LastAutoVisitMessage}");
+        }
+
+        if (cfgChanged)
+            plugin.SaveConfig();
+
+        ImGui.Spacing();
+        ImGui.TextDisabled($"房屋状态文件：{plugin.Housing.StateFilePath}");
     }
 
     private void DrawGuideTab()

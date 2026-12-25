@@ -89,13 +89,22 @@ public partial class AlertPopupWindow : Window
         }
     }
 
-    public void UpdateContent(string title, string body, string countdown, int snoozeMinutes)
+    public void UpdateContent(
+        string title,
+        string body,
+        string countdown,
+        int snoozeMinutes,
+        string? primaryButtonText = null,
+        string? secondaryButtonText = null,
+        string? dismissButtonText = null)
     {
         TitleText.Text = title;
         BodyText.Text = body;
         CountdownText.Text = countdown;
         CountdownBadge.Visibility = string.IsNullOrWhiteSpace(countdown) ? Visibility.Collapsed : Visibility.Visible;
-        SnoozeButton.Content = $"延后{snoozeMinutes}分钟提醒";
+        LaunchButton.Content = primaryButtonText ?? "立即冷启动收艇";
+        SnoozeButton.Content = secondaryButtonText ?? $"延后{snoozeMinutes}分钟提醒";
+        DismissButton.Content = dismissButtonText ?? "取消本次自动收艇";
         UpdateLayout();
         if (IsVisible && !isAnimatingIn)
             PositionBottomRight();

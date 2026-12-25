@@ -339,6 +339,13 @@
                                 <Ellipse x:Name="NavAfkDot" Width="7" Height="7" Fill="#F5B942" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
                             </StackPanel>
                         </RadioButton>
+                        <RadioButton x:Name="NavHousing" Style="{StaticResource NavTab}" Checked="Nav_Checked">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="🏠" FontSize="13" Width="22" Foreground="#6EE7B7" />
+                                <TextBlock Text="房屋保房" />
+                                <Ellipse x:Name="NavHousingDot" Width="7" Height="7" Fill="#F5B942" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" />
+                            </StackPanel>
+                        </RadioButton>
                         <RadioButton x:Name="NavColdStart" Style="{StaticResource NavTab}" Checked="Nav_Checked">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="⚡" FontSize="14" Width="22" Foreground="#5EB5F7" />
@@ -510,6 +517,28 @@
                                         <Button Content="配置保留插件 →" Style="{StaticResource SecondaryBtn}" Height="30" Padding="11,0" FontSize="11.5" Margin="0,0,12,0" Click="OpenAfkModePage_Click" />
                                         <CheckBox x:Name="AfkModeToggle" Style="{StaticResource ToggleSwitch}" VerticalAlignment="Center" Click="AfkModeToggle_Click" />
                                     </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- 房屋防拆保房状态快捷条（详细房产列表见左侧「房屋保房」页） -->
+                            <Border x:Name="OverviewHousingCard" Style="{StaticResource SettingCard}" Padding="16,11" Margin="0,0,0,12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="🏠 房屋保房状态" FontSize="13.5" FontWeight="SemiBold" Foreground="#F3F7FD" VerticalAlignment="Center" />
+                                            <Border x:Name="OverviewHousingBadge" Background="#1D2638" BorderBrush="#2D3A54" BorderThickness="1" CornerRadius="6" Padding="7,1.5" Margin="9,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="OverviewHousingBadgeText" Text="待同步" FontSize="10.5" FontWeight="SemiBold" Foreground="#94A6C7" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="OverviewHousingSubText"
+                                                   Text="登录游戏后自动识别个人房/部队房并同步 45 天防拆倒计时与官方 30 天拆房预警。"
+                                                   FontSize="11.5" Foreground="#8895AE" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="查看房产详情 →" Style="{StaticResource SecondaryBtn}" Height="30" Padding="11,0" FontSize="11.5" VerticalAlignment="Center" Click="OpenHousingPage_Click" />
                                 </Grid>
                             </Border>
 
@@ -922,6 +951,123 @@
                                     <TextBlock x:Name="AfkEmptyListText"
                                                Text="没有匹配的插件，请清空搜索关键词或切换筛选条件。"
                                                FontSize="12" Foreground="#7A87A0" HorizontalAlignment="Center" Margin="0,12,0,12" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- PAGE 1.9: 房屋保房监控与提醒（模块 A + 模块 B 执行摘要） -->
+                        <StackPanel x:Name="PageHousing" Visibility="Collapsed">
+                            <!-- Hero 概览卡 -->
+                            <Border x:Name="HousingHeroCard" Style="{StaticResource SettingCard}" Padding="18,15" Margin="0,0,0,12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,14,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="🏠 房屋过期监控与防拆提醒" FontSize="15.5" FontWeight="Bold" Foreground="#F6F8FC" VerticalAlignment="Center" />
+                                            <Border x:Name="HousingHeroBadge" Background="#1D2638" BorderBrush="#2D3A54" BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="HousingHeroBadgeText" Text="待同步" FontSize="11" FontWeight="SemiBold" Foreground="#94A6C7" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="HousingHeroDescText"
+                                                   Text="模块 A（独立监控提醒）：自动同步角色名下个人房/部队房的 45 天进屋倒计时，并捕获游戏内官方 30 天自动拆除准备警报。"
+                                                   FontSize="12" Foreground="#8B99B3" Margin="0,6,0,0" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="刷新房产" Style="{StaticResource SecondaryBtn}" Height="32" Padding="12,0" FontSize="12" Margin="0,0,8,0" Click="RefreshHousing_Click" />
+                                        <Button Content="测试房屋弹窗" Style="{StaticResource SecondaryBtn}" Height="32" Padding="12,0" FontSize="12" Click="TestHousingPopup_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- 房产列表卡片 -->
+                            <Border Style="{StaticResource SettingCard}" Padding="15,13" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="已同步的房产保房状态" FontSize="13.5" FontWeight="SemiBold" Foreground="#EFF4FC" Margin="0,0,0,10" />
+                                    <ItemsControl x:Name="HousingEstatesList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#121621" BorderBrush="{Binding CardBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="14,11" Margin="0,0,0,8">
+                                                    <Grid>
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="Auto" />
+                                                            <RowDefinition Height="Auto" />
+                                                            <RowDefinition Height="Auto" />
+                                                        </Grid.RowDefinitions>
+
+                                                        <Grid Grid.Row="0">
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Border Background="{Binding TypeBadgeBg}" CornerRadius="5" Padding="7,2" Margin="0,0,9,0">
+                                                                    <TextBlock Text="{Binding TypeLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="{Binding TypeBadgeFg}" />
+                                                                </Border>
+                                                                <TextBlock Text="{Binding AddressText}" FontSize="14" FontWeight="SemiBold" Foreground="#F2F6FD" VerticalAlignment="Center" />
+                                                                <TextBlock Text="{Binding CharacterText}" FontSize="11.5" Foreground="#7A88A1" Margin="10,0,0,0" VerticalAlignment="Center" />
+                                                            </StackPanel>
+                                                            <Border HorizontalAlignment="Right" Background="{Binding StatusBadgeBg}" CornerRadius="6" Padding="8,2" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding RemainingBadgeText}" FontSize="11" FontWeight="Bold" Foreground="{Binding StatusBadgeFg}" />
+                                                            </Border>
+                                                        </Grid>
+
+                                                        <!-- 45 天剩余进度条 -->
+                                                        <Grid Grid.Row="1" Margin="0,9,0,6">
+                                                            <Border Height="6" CornerRadius="3" Background="#1D2434" />
+                                                            <ProgressBar Height="6" Minimum="0" Maximum="45" Value="{Binding ProgressDays, Mode=OneWay}"
+                                                                         Foreground="{Binding ProgressBrush}" Background="Transparent" BorderThickness="0" />
+                                                        </Grid>
+
+                                                        <Grid Grid.Row="2">
+                                                            <TextBlock Text="{Binding DetailText}" FontSize="11.5" Foreground="#8896B0" TextWrapping="Wrap" />
+                                                            <TextBlock HorizontalAlignment="Right" Text="{Binding SourceTagText}" FontSize="11" Foreground="#6D7B95" />
+                                                        </Grid>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <TextBlock x:Name="HousingEmptyText"
+                                               Text="暂未同步到房产信息。请启动一次 FF14 并加载 SubGuard v1.6.0+ 插件，登录角色后 5 秒内会自动写入名下房产（进入一次室内即可完成 45 天精确校准）。"
+                                               Foreground="#7E8BA6" FontSize="12" TextWrapping="Wrap" Margin="0,6" Visibility="Visible" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 模块 A 桌面端提醒设置 -->
+                            <Border Style="{StaticResource SettingCard}" Padding="16,14" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="模块 A · 桌面端离线防拆提醒设置" FontSize="13.5" FontWeight="SemiBold" Foreground="#EFF4FC" Margin="0,0,0,12" />
+                                    <Grid Margin="0,0,0,12">
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
+                                            <TextBlock Text="启用桌面右下角房屋防拆提醒" FontSize="13" Foreground="#E4EBF7" />
+                                            <TextBlock Text="未开游戏时，若任意个人房/部队房剩余天数低于阈值或捕获官方拆房预警，每天至多温和弹窗提醒一次（不抢焦点）" FontSize="11.5" Foreground="#7A87A0" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <CheckBox x:Name="EnableDesktopHousingReminderCheck" HorizontalAlignment="Right" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
+                                    </Grid>
+                                    <Grid>
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
+                                            <TextBlock Text="提前预警天数（天）" FontSize="13" Foreground="#E4EBF7" />
+                                            <TextBlock Text="剩余天数小于等于该值时触发预警与侧边栏橙点提示（默认 15 天，对应满 30 天未进屋）" FontSize="11.5" Foreground="#7A87A0" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <TextBox x:Name="DesktopHousingWarnDaysBox" HorizontalAlignment="Right" Width="90" Text="15" LostFocus="AutoSaveToggle_Changed" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 模块 B 状态卡片（与模块 A 独立隔离展示） -->
+                            <Border Style="{StaticResource SettingCard}" Padding="16,14">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <TextBlock Text="模块 B · 个人房自动顺路保房（游戏内独立模块）" FontSize="13.5" FontWeight="SemiBold" Foreground="#EFF4FC" VerticalAlignment="Center" />
+                                        <Border Background="#2A1F40" CornerRadius="5" Padding="7,2" Margin="9,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock Text="可随时单独关闭" FontSize="10.5" FontWeight="SemiBold" Foreground="#C4A6FF" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="在游戏内输入 /sg →【房屋保房】可独立开关「个人房自动顺路保房」（满设定天数后在冷启动收完艇顺路 /li home 进门保房再退出，或输入 /sg house 立即实测）。即使关闭模块 B，上方房屋监控与双端提醒仍完全正常运作。"
+                                               FontSize="11.5" Foreground="#8896B0" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                    <Border Background="#121621" BorderBrush="#21293B" BorderThickness="1" CornerRadius="8" Padding="12,9">
+                                        <TextBlock x:Name="HousingAutoVisitStatusText" Text="最近自动保房记录：暂无执行记录" FontSize="12" Foreground="#9FB0CE" TextWrapping="Wrap" />
+                                    </Border>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

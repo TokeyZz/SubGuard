@@ -50,6 +50,31 @@ public sealed class SubGuardConfig : IPluginConfiguration
 
     /// <summary>Universalis 查价服务器/大区覆盖（留空则自动使用角色所在服务器，如 龙巢神殿；也可填 莫古力 等大区名）</summary>
     public string UniversalisWorldOverride { get; set; } = string.Empty;
+
+    // ===== 模块 A：房屋过期监控与提醒（独立模块，不依赖自动保房） =====
+
+    /// <summary>启用房屋保房状态监控（自动识别名下房屋、进屋打卡 45 天倒计时、捕获官方 30 天拆房预警）</summary>
+    public bool EnableHousingMonitor { get; set; } = true;
+
+    /// <summary>房屋剩余天数低于阈值或出现官方拆房预警时，在游戏内弹出提醒窗</summary>
+    public bool EnableHousingInGameReminder { get; set; } = true;
+
+    /// <summary>距离 45 天拆房还剩多少天时开始提醒（默认 15 天，对应满 30 天未进屋）</summary>
+    public int HousingWarnDays { get; set; } = 15;
+
+    // ===== 模块 B：个人房自动顺路保房（独立可选模块，随时可单独关闭） =====
+
+    /// <summary>启用个人房自动顺路保房（实验性模块，可随时独立关闭而不影响房屋监控与提醒）</summary>
+    public bool EnablePersonalHouseAutoVisit { get; set; } = true;
+
+    /// <summary>距离上次进入个人房满多少天时触发自动顺路保房（默认 30 天，即剩余 ≤ 15 天时）</summary>
+    public int PersonalHouseAutoVisitAfterDays { get; set; } = 30;
+
+    /// <summary>冷启动收艇全部完成后，若个人房需要保房则顺路进门后再退出游戏</summary>
+    public bool PersonalHouseAutoVisitOnColdStart { get; set; } = true;
+
+    /// <summary>平时手动/弹窗自动收完艇后也顺路进个人房保房（默认关闭，避免打断手玩）</summary>
+    public bool PersonalHouseAutoVisitOnManualCollect { get; set; } = false;
 }
 
 public sealed class SubmarineRecord

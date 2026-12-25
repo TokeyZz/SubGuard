@@ -34,17 +34,21 @@ public sealed class Plugin : IDalamudPlugin
     internal readonly IGameGui GameGui;
     internal readonly IChatGui ChatGui;
     internal readonly IDataManager DataManager;
+    internal readonly IObjectTable ObjectTable;
     internal readonly IPluginLog Log;
 
     internal readonly SubGuardConfig Config;
     internal readonly string ConfigDir;
     internal readonly string StateFilePath;
     internal readonly string LootHistoryFilePath;
+    internal readonly string HousingStateFilePath;
     internal readonly string ColdStartFlagPath;
     internal readonly string AutoRetainerConfigPath;
 
     internal SubStateStore StateStore;
     internal readonly LootTracker Loot;
+    internal readonly HousingMonitor Housing;
+    internal readonly HousingAutoVisit HousingAutoVisit;
     internal readonly UiWindows Ui;
     internal HealthCheckReport? LastHealthReport { get; private set; }
     private DateTime lastHealthCheckUtc = DateTime.MinValue;
@@ -94,6 +98,7 @@ public sealed class Plugin : IDalamudPlugin
         IGameGui gameGui,
         IChatGui chatGui,
         IDataManager dataManager,
+        IObjectTable objectTable,
         IPluginLog log)
     {
         PluginInterface = pluginInterface;
@@ -105,6 +110,7 @@ public sealed class Plugin : IDalamudPlugin
         GameGui = gameGui;
         ChatGui = chatGui;
         DataManager = dataManager;
+        ObjectTable = objectTable;
         Log = log;
 
         Config = PluginInterface.GetPluginConfig() as SubGuardConfig ?? new SubGuardConfig();
@@ -113,6 +119,7 @@ public sealed class Plugin : IDalamudPlugin
         Directory.CreateDirectory(ConfigDir);
         StateFilePath = Path.Combine(ConfigDir, "state.json");
         LootHistoryFilePath = Path.Combine(ConfigDir, "loot_history.json");
+        HousingStateFilePath = Path.Combine(ConfigDir, "housing_state.json");
         ColdStartFlagPath = Path.Combine(ConfigDir, "coldstart.flag");
 
         var pluginConfigsRoot = Directory.GetParent(ConfigDir)?.FullName ?? ConfigDir;
@@ -120,6 +127,8 @@ public sealed class Plugin : IDalamudPlugin
 
         StateStore = SubStatePersistence.Load(StateFilePath);
         Loot = new LootTracker(this, LootHistoryFilePath);
+        Housing = new HousingMonitor(this, HousingStateFilePath);
+        HousingAutoVisit = new HousingAutoVisit(this);
 
         try { lifestreamIsBusy = PluginInterface.GetIpcSubscriber<bool>("Lifestream.IsBusy"); }
         catch { lifestreamIsBusy = null; }
@@ -165,6 +174,7 @@ public sealed class Plugin : IDalamudPlugin
     public void Dispose()
     {
         Framework.Update -= OnFrameworkUpdate;
+        Housing.Dispose();
         PluginInterface.UiBuilder.Draw -= Ui.Draw;
         PluginInterface.UiBuilder.OpenMainUi -= OnOpenMainUi;
         PluginInterface.UiBuilder.OpenConfigUi -= OnOpenMainUi;
@@ -208,6 +218,10 @@ public sealed class Plugin : IDalamudPlugin
                 break;
             case "test":
                 IsTestAlertActive = true;
+                break;
+            case "house":
+            case "visit":
+                HousingAutoVisit.StartAutoVisit(isManualTest: true);
                 break;
             default:
                 Ui.MainWindowVisible = !Ui.MainWindowVisible;
@@ -483,6 +497,7 @@ public sealed class Plugin : IDalamudPlugin
             CommandManager.ProcessCommand("/ays m d");
         if (IsPluginLoaded("Lifestream"))
             CommandManager.ProcessCommand("/li stop");
+        HousingAutoVisit.EmergencyStop("已随急停中止保房");
 
         ChatGui.Print($"[SubGuard] {reason}，已交还操作控制权。");
     }
@@ -556,6 +571,10 @@ public sealed class Plugin : IDalamudPlugin
 
         // 4. 推进一键收艇状态机
         TickAutoCollect(nowUtc);
+
+        // 4.5 模块 A：房屋监控与打卡；模块 B：个人房自动保房状态机（各自独立）
+        Housing.Tick(nowUtc);
+        HousingAutoVisit.Tick(nowUtc);
 
         // 5. 自动确认工房购买青磷水的 SelectYesno 弹窗（仅在工房内且自动化运行期间生效）
         if (Config.AutoConfirmFuelPurchase && (nowUtc - lastFuelConfirmUtc).TotalMilliseconds >= 800)
@@ -998,11 +1017,20 @@ public sealed class Plugin : IDalamudPlugin
                         {
                             if (shouldFinishColdStartIdleFallback && !shouldFinishNormally)
                                 Log.Warning("[SubGuard] 冷启动期间 AutoRetainer 已连续空闲 45 秒（可能背包满/缺油或无需收取），执行安全收尾退出。");
-                            StageMessage = $"冷启动收艇完成，{delay} 秒后退出游戏";
-                            ChatGui.Print($"[SubGuard] 冷启动收艇全部完成，将在 {delay} 秒后自动关闭游戏。");
-                            CommandManager.ProcessCommand($"/ays shutdown 0 0 {delay}");
-                            // 兜底：若 60 秒后仍因弹窗/面板未退干净而未关闭，则强制退出
-                            pendingTitleScreenExitUtc = DateTime.UtcNow.AddSeconds(delay + 60);
+
+                            // 模块 B 顺路保房挂钩：若个人房需保房，先顺路进门再自动退出；无论保房成败均保证安全退出游戏
+                            if (HousingAutoVisit.ShouldPiggybackAfterCollect(wasColdStart: true))
+                            {
+                                StageMessage = "收艇完成，顺路前往个人房保房后再退出游戏...";
+                                ChatGui.Print("[SubGuard] 冷启动收艇已完成，检测到个人房需要保房，正在顺路进门后再自动关闭游戏...");
+                                HousingAutoVisit.StartAutoVisit(isManualTest: false, onCompleted: (_, _) =>
+                                {
+                                    ScheduleColdStartExit(delay, "冷启动收艇与保房流程已结束");
+                                });
+                                break;
+                            }
+
+                            ScheduleColdStartExit(delay, "冷启动收艇全部完成");
                         }
                         else
                         {
@@ -1013,9 +1041,18 @@ public sealed class Plugin : IDalamudPlugin
                     }
                     else
                     {
-                        StageMessage = "收艇完成，已交还控制权";
                         CommandManager.ProcessCommand("/ays m d");
-                        ChatGui.Print("[SubGuard] 潜水艇已全部收取并重新派遣，已关闭自动化并交还控制权！");
+                        if (HousingAutoVisit.ShouldPiggybackAfterCollect(wasColdStart: false))
+                        {
+                            StageMessage = "收艇完成，正在顺路前往个人房保房...";
+                            ChatGui.Print("[SubGuard] 潜水艇已全部收取完毕，检测到个人房需要保房，正在顺路前往个人房...");
+                            HousingAutoVisit.StartAutoVisit(isManualTest: false);
+                        }
+                        else
+                        {
+                            StageMessage = "收艇完成，已交还控制权";
+                            ChatGui.Print("[SubGuard] 潜水艇已全部收取并重新派遣，已关闭自动化并交还控制权！");
+                        }
                     }
                 }
                 else
@@ -1024,6 +1061,15 @@ public sealed class Plugin : IDalamudPlugin
                 }
                 break;
         }
+    }
+
+    private void ScheduleColdStartExit(int delay, string headline)
+    {
+        StageMessage = $"{headline}，{delay} 秒后退出游戏";
+        ChatGui.Print($"[SubGuard] {headline}，将在 {delay} 秒后自动关闭游戏。");
+        CommandManager.ProcessCommand($"/ays shutdown 0 0 {delay}");
+        // 兜底：若 60 秒后仍因弹窗/面板未退干净而未关闭，则强制退出
+        pendingTitleScreenExitUtc = DateTime.UtcNow.AddSeconds(delay + 60);
     }
 
     private unsafe void ScanWorkshopMemory()

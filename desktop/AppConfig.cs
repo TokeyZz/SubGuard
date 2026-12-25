@@ -24,6 +24,11 @@ public sealed class ManagerConfig
     public string UniversalisWorld { get; set; } = string.Empty;
     public string AfkExtraKeepPlugins { get; set; } = string.Empty;
 
+    // 模块 A（桌面端房屋防拆提醒）
+    public bool EnableDesktopHousingReminder { get; set; } = true;
+    public int DesktopHousingWarnDays { get; set; } = 15;
+    public string LastHousingReminderDate { get; set; } = string.Empty;
+
     private static string DetectDefaultLauncherPath()
     {
         var candidates = new[]
@@ -60,6 +65,7 @@ public static class AppPaths
     public static readonly string ManagerConfigPath = Path.Combine(SubGuardConfigDir, "manager_config.json");
     public static readonly string StateFilePath = Path.Combine(SubGuardConfigDir, "state.json");
     public static readonly string LootHistoryPath = Path.Combine(SubGuardConfigDir, "loot_history.json");
+    public static readonly string HousingStatePath = Path.Combine(SubGuardConfigDir, "housing_state.json");
     public static readonly string ColdStartFlagPath = Path.Combine(SubGuardConfigDir, "coldstart.flag");
     public static readonly string AutoRetainerConfigPath = Path.Combine(
         XivLauncherRoamingDir, "pluginConfigs", "AutoRetainer", "DefaultConfig.json");

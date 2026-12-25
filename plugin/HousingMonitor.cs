@@ -564,8 +564,6 @@ public sealed class HousingMonitor : IDisposable
 
             TryAdd("Personal", "Personal", HousingManager.GetOwnedHouseId(EstateType.PersonalEstate, 0));
             TryAdd("FreeCompany", "FreeCompany", HousingManager.GetOwnedHouseId(EstateType.FreeCompanyEstate, 0));
-            TryAdd("Shared:0", "Shared", HousingManager.GetOwnedHouseId(EstateType.SharedEstate, 0));
-            TryAdd("Shared:1", "Shared", HousingManager.GetOwnedHouseId(EstateType.SharedEstate, 1));
 
             // 兜底：若 GetOwnedHouseId 尚未同步（如刚跨服/刚登录），尝试从 Telepo 传送列表中补充个人/部队房
             if (discovered.Count == 0)
@@ -608,6 +606,10 @@ public sealed class HousingMonitor : IDisposable
             var changed = ch.Name != charName || ch.WorldName != worldName;
             ch.Name = charName;
             ch.WorldName = worldName;
+
+            // 清理早期版本遗留的共享房屋记录（室友无法重置拆房计时，不展示不校准）
+            if (ch.Estates.RemoveAll(e => e.EstateType.Equals("Shared", StringComparison.OrdinalIgnoreCase)) > 0)
+                changed = true;
 
             foreach (var item in discovered)
             {
@@ -710,17 +712,11 @@ public sealed class HousingMonitor : IDisposable
 
                 var personalId = HousingManager.GetOwnedHouseId(EstateType.PersonalEstate, 0);
                 var fcId = HousingManager.GetOwnedHouseId(EstateType.FreeCompanyEstate, 0);
-                var shared0 = HousingManager.GetOwnedHouseId(EstateType.SharedEstate, 0);
-                var shared1 = HousingManager.GetOwnedHouseId(EstateType.SharedEstate, 1);
 
                 if (personalId.Id != 0 && MatchesHouse(curId, personalId, hm))
                     matched = ch.Estates.FirstOrDefault(e => e.EstateKey == "Personal");
                 else if (fcId.Id != 0 && MatchesHouse(curId, fcId, hm))
                     matched = ch.Estates.FirstOrDefault(e => e.EstateKey == "FreeCompany");
-                else if (shared0.Id != 0 && MatchesHouse(curId, shared0, hm))
-                    matched = ch.Estates.FirstOrDefault(e => e.EstateKey == "Shared:0");
-                else if (shared1.Id != 0 && MatchesHouse(curId, shared1, hm))
-                    matched = ch.Estates.FirstOrDefault(e => e.EstateKey == "Shared:1");
             }
 
             if (matched == null)

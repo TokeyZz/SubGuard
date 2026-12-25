@@ -156,6 +156,10 @@ public static class HousingDataReader
 
                     foreach (var e in estArr.EnumerateArray())
                     {
+                        var estateType = e.TryGetProperty("EstateType", out var tEl) ? (tEl.GetString() ?? "Personal") : "Personal";
+                        if (estateType.Equals("Shared", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
                         int? offDays = null;
                         if (e.TryGetProperty("OfficialRemainingDays", out var odEl) && odEl.ValueKind == JsonValueKind.Number && odEl.TryGetInt32(out var odVal))
                             offDays = odVal;
@@ -165,7 +169,7 @@ public static class HousingDataReader
                             CharacterKey = charKey,
                             CharacterDisplay = display,
                             EstateKey = e.TryGetProperty("EstateKey", out var kEl) ? (kEl.GetString() ?? string.Empty) : string.Empty,
-                            EstateType = e.TryGetProperty("EstateType", out var tEl) ? (tEl.GetString() ?? "Personal") : "Personal",
+                            EstateType = estateType,
                             DistrictName = e.TryGetProperty("DistrictName", out var dEl) ? (dEl.GetString() ?? string.Empty) : string.Empty,
                             Ward = e.TryGetProperty("Ward", out var wdEl) && wdEl.TryGetInt32(out var wd) ? wd : 0,
                             Plot = e.TryGetProperty("Plot", out var plEl) && plEl.TryGetInt32(out var pl) ? pl : 0,

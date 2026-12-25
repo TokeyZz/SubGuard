@@ -932,7 +932,7 @@ public sealed class UiWindows
                 var header = string.IsNullOrEmpty(ch.WorldName) ? ch.Name : $"{ch.Name} @ {ch.WorldName}";
                 ImGui.TextColored(new Vector4(0.95f, 0.85f, 0.45f, 1.0f), header);
 
-                foreach (var est in ch.Estates)
+                foreach (var est in ch.Estates.Where(e => !e.EstateType.Equals("Shared", StringComparison.OrdinalIgnoreCase)))
                 {
                     ImGui.PushID($"{charKey}_{est.EstateKey}");
                     var level = est.GetAlertLevel(nowUnix, plugin.Config.HousingWarnDays);

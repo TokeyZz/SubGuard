@@ -223,6 +223,10 @@ public sealed class Plugin : IDalamudPlugin
             case "visit":
                 HousingAutoVisit.StartAutoVisit(isManualTest: true);
                 break;
+            case "calibrate":
+            case "cal":
+                HousingAutoVisit.StartCalibrateAllHouses();
+                break;
             default:
                 Ui.MainWindowVisible = !Ui.MainWindowVisible;
                 break;

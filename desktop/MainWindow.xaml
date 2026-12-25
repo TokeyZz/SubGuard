@@ -1063,7 +1063,7 @@
                                             <TextBlock Text="可随时单独关闭" FontSize="10.5" FontWeight="SemiBold" Foreground="#C4A6FF" />
                                         </Border>
                                     </StackPanel>
-                                    <TextBlock Text="在游戏内输入 /sg →【房屋保房】可独立开关「个人房自动顺路保房」（满设定天数后在冷启动收完艇顺路 /li home 进门保房再退出，或输入 /sg house 立即实测）。即使关闭模块 B，上方房屋监控与双端提醒仍完全正常运作。"
+                                    <TextBlock Text="在游戏内输入 /sg →【房屋保房】可点击「一键进屋校准全部房屋」（/sg calibrate）自动把个人房与部队房全部进一遍室内，一次性拉满并校准所有 45 天精确倒计时；也可独立开关「个人房自动顺路保房」（满 25 天未进屋时在冷启动收完艇顺路 /li home 进门保房再退出）。关闭模块 B 不影响上方监控与双端提醒。"
                                                FontSize="11.5" Foreground="#8896B0" TextWrapping="Wrap" Margin="0,0,0,8" />
                                     <Border Background="#121621" BorderBrush="#21293B" BorderThickness="1" CornerRadius="8" Padding="12,9">
                                         <TextBlock x:Name="HousingAutoVisitStatusText" Text="最近自动保房记录：暂无执行记录" FontSize="12" Foreground="#9FB0CE" TextWrapping="Wrap" />

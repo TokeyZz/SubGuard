@@ -12,16 +12,17 @@ namespace SubGuard;
 public enum HousingAutoVisitStage
 {
     Idle,
-    TeleportingToPersonalHouse,
+    TeleportingToHouse,
     WalkingToEntrance,
     InteractingEntrance,
-    VerifyingIndoor
+    VerifyingIndoor,
+    TransitioningNext
 }
 
 /// <summary>
-/// 模块 B：个人房自动顺路保房（独立可选模块）。
+/// 模块 B：个人房自动顺路保房 & 一键全房产进屋校准（独立可选模块）。
 /// 与模块 A（HousingMonitor）完全解耦：关闭开关或整文件移除均不影响房屋监控与双端提醒。
-/// 完整流程：/li home 传送 → 若 Lifestream 停在门外则由 vnavmesh 走到最近房屋入口 → 交互并自动确认进屋弹窗 → 校验 IsInside() 完成打卡。
+/// 完整流程：/li home（个人房）或 /li fc（部队房）→ 若 Lifestream 停在门外则由 vnavmesh 走到最近房屋入口 → 交互并自动确认进屋弹窗 → 校验 IsInside() 完成 45 天真实打卡。
 /// </summary>
 public sealed class HousingAutoVisit
 {
@@ -34,6 +35,13 @@ public sealed class HousingAutoVisit
     public HousingAutoVisitStage Stage { get; private set; } = HousingAutoVisitStage.Idle;
     public string StageMessage { get; private set; } = "空闲";
     public bool IsBusy => Stage != HousingAutoVisitStage.Idle;
+
+    private readonly Queue<string> targetQueue = new();
+    private readonly List<string> succeededTargets = [];
+    private readonly List<string> failedTargets = [];
+    private string currentTargetType = string.Empty; // "Personal" | "FreeCompany"
+    private int totalPlannedCount;
+    private bool isCalibrationRun;
 
     private DateTime stageStartedUtc = DateTime.MinValue;
     private DateTime lastActionUtc = DateTime.MinValue;
@@ -105,35 +113,22 @@ public sealed class HousingAutoVisit
         return daysSince >= triggerDays;
     }
 
+    /// <summary>
+    /// 前往个人房保房（用于收艇后顺路保房，或 /sg house 单测）。
+    /// </summary>
     public bool StartAutoVisit(bool isManualTest, Action<bool, string>? onCompleted = null)
     {
-        if (!plugin.ClientState.IsLoggedIn || !plugin.PlayerState.IsLoaded)
+        if (!CheckPreconditions(out var err))
         {
-            const string msg = "当前未登录角色，无法前往个人房保房。";
-            plugin.ChatGui.PrintError($"[SubGuard] {msg}");
-            onCompleted?.Invoke(false, msg);
+            plugin.ChatGui.PrintError($"[SubGuard] {err}");
+            onCompleted?.Invoke(false, err);
             return false;
         }
 
-        if (plugin.IsCombatOrDuty())
-        {
-            const string msg = "当前处于战斗/副本/过场动画中，已取消自动前往个人房。";
-            plugin.ChatGui.PrintError($"[SubGuard] {msg}");
-            onCompleted?.Invoke(false, msg);
-            return false;
-        }
-
-        if (!plugin.IsPluginLoaded("Lifestream"))
-        {
-            const string msg = "未检测到 Lifestream 插件，无法自动传送前往个人房。";
-            plugin.ChatGui.PrintError($"[SubGuard] {msg}");
-            onCompleted?.Invoke(false, msg);
-            return false;
-        }
-
+        plugin.Housing.ForceScanNow();
         if (!plugin.Housing.HasCurrentCharacterPersonalEstate())
         {
-            const string msg = "当前角色名下未检测到个人房屋（仅个人房支持自动保房）。";
+            const string msg = "当前角色名下未检测到个人房屋。";
             plugin.ChatGui.PrintError($"[SubGuard] {msg}");
             onCompleted?.Invoke(false, msg);
             return false;
@@ -142,34 +137,135 @@ public sealed class HousingAutoVisit
         if (!isManualTest)
             lastAutoAttemptUtc = DateTime.UtcNow;
 
-        onCompletedCallback = onCompleted;
-        moveCommandIssued = false;
-        lastActionUtc = DateTime.MinValue;
+        return StartVisitQueue(["Personal"], isCalibration: false, onCompleted);
+    }
 
-        // 如果已经在个人房室内，直接校验打卡完成
-        if (plugin.Housing.IsInsideOwnPersonalHouse())
+    /// <summary>
+    /// 一键校准全部房屋（/sg calibrate）：
+    /// 自动识别当前角色名下所有有 45 天拆房期限的房产（个人房 + 部队房），依次真正走进室内完成打卡并重置 45 天精确倒计时。
+    /// 若角色当前已在其中一栋室内，会优先原地校准它，只传送前往其余房屋。
+    /// </summary>
+    public bool StartCalibrateAllHouses(Action<bool, string>? onCompleted = null)
+    {
+        if (!CheckPreconditions(out var err))
         {
-            Stage = HousingAutoVisitStage.VerifyingIndoor;
-            StageMessage = "已在个人房室内，正在确认保房打卡...";
-            stageStartedUtc = DateTime.UtcNow;
-            return true;
+            plugin.ChatGui.PrintError($"[SubGuard] {err}");
+            onCompleted?.Invoke(false, err);
+            return false;
         }
 
-        Stage = HousingAutoVisitStage.TeleportingToPersonalHouse;
-        StageMessage = "正在通过 Lifestream 前往个人房屋 (/li home)...";
-        stageStartedUtc = DateTime.UtcNow;
-        plugin.ChatGui.Print("[SubGuard] 开始个人房自动保房：正在调用 /li home 前往个人房屋...");
-        plugin.CommandManager.ProcessCommand("/li home");
+        plugin.Housing.ForceScanNow();
+
+        var targets = new List<string>();
+        if (plugin.Housing.HasCurrentCharacterEstate("Personal"))
+            targets.Add("Personal");
+        if (plugin.Housing.HasCurrentCharacterEstate("FreeCompany"))
+            targets.Add("FreeCompany");
+
+        if (targets.Count == 0)
+        {
+            const string msg = "当前角色名下未检测到有拆房期限的个人房屋或部队房屋（公寓与部队个人房间永久不过期，无需校准）。";
+            plugin.ChatGui.PrintError($"[SubGuard] {msg}");
+            onCompleted?.Invoke(false, msg);
+            return false;
+        }
+
+        // 若人已经在某一栋房屋室内，优先校准当前所在房屋，避免多余传送
+        targets = targets
+            .OrderByDescending(t => plugin.Housing.IsInsideOwnEstate(t))
+            .ToList();
+
+        plugin.ChatGui.Print($"[SubGuard] 开始一键进屋校准：共检测到 {targets.Count} 处有拆房期限的房产（{string.Join(" → ", targets.Select(FormatTypeName))}）。");
+        return StartVisitQueue(targets, isCalibration: true, onCompleted);
+    }
+
+    private bool CheckPreconditions(out string error)
+    {
+        error = string.Empty;
+        if (IsBusy)
+        {
+            error = "当前正在执行房屋自动访问/校准，请稍候或先点击急停。";
+            return false;
+        }
+
+        if (!plugin.ClientState.IsLoggedIn || !plugin.PlayerState.IsLoaded)
+        {
+            error = "当前未登录角色，无法前往房屋。";
+            return false;
+        }
+
+        if (plugin.IsCombatOrDuty())
+        {
+            error = "当前处于战斗/副本/过场动画中，已取消自动前往房屋。";
+            return false;
+        }
+
+        if (!plugin.IsPluginLoaded("Lifestream"))
+        {
+            error = "未检测到 Lifestream 插件，无法自动传送前往房屋。";
+            return false;
+        }
+
         return true;
     }
 
-    public void EmergencyStop(string reason = "已停止个人房自动保房")
+    private bool StartVisitQueue(List<string> targets, bool isCalibration, Action<bool, string>? onCompleted)
+    {
+        targetQueue.Clear();
+        succeededTargets.Clear();
+        failedTargets.Clear();
+        foreach (var t in targets)
+            targetQueue.Enqueue(t);
+
+        totalPlannedCount = targets.Count;
+        isCalibrationRun = isCalibration;
+        onCompletedCallback = onCompleted;
+        BeginNextTarget();
+        return true;
+    }
+
+    private void BeginNextTarget()
+    {
+        if (targetQueue.Count == 0)
+        {
+            FinishWholeRun();
+            return;
+        }
+
+        currentTargetType = targetQueue.Dequeue();
+        moveCommandIssued = false;
+        lastActionUtc = DateTime.MinValue;
+
+        var typeLabel = FormatTypeName(currentTargetType);
+        var progressPrefix = totalPlannedCount > 1
+            ? $"[{succeededTargets.Count + failedTargets.Count + 1}/{totalPlannedCount}] "
+            : string.Empty;
+
+        if (plugin.Housing.IsInsideOwnEstate(currentTargetType))
+        {
+            Stage = HousingAutoVisitStage.VerifyingIndoor;
+            StageMessage = $"{progressPrefix}已在{typeLabel}室内，正在确认 45 天校准打卡...";
+            stageStartedUtc = DateTime.UtcNow;
+            return;
+        }
+
+        var liCmd = currentTargetType == "FreeCompany" ? "/li fc" : "/li home";
+        Stage = HousingAutoVisitStage.TeleportingToHouse;
+        StageMessage = $"{progressPrefix}正在通过 Lifestream 前往{typeLabel} ({liCmd})...";
+        stageStartedUtc = DateTime.UtcNow;
+        plugin.ChatGui.Print($"[SubGuard] {progressPrefix}正在调用 {liCmd} 前往{typeLabel}...");
+        plugin.CommandManager.ProcessCommand(liCmd);
+    }
+
+    public void EmergencyStop(string reason = "已停止房屋自动保房/校准")
     {
         if (Stage == HousingAutoVisitStage.Idle)
             return;
 
         Stage = HousingAutoVisitStage.Idle;
         StageMessage = reason;
+        targetQueue.Clear();
+        currentTargetType = string.Empty;
         moveCommandIssued = false;
         StopMovement();
 
@@ -184,49 +280,52 @@ public sealed class HousingAutoVisit
             return;
 
         var elapsed = (nowUtc - stageStartedUtc).TotalSeconds;
+        var typeLabel = FormatTypeName(currentTargetType);
+        var progressPrefix = totalPlannedCount > 1
+            ? $"[{succeededTargets.Count + failedTargets.Count + 1}/{totalPlannedCount}] "
+            : string.Empty;
 
         switch (Stage)
         {
-            case HousingAutoVisitStage.TeleportingToPersonalHouse:
-                if (plugin.Housing.IsInsideOwnPersonalHouse() && !plugin.Condition[ConditionFlag.BetweenAreas])
+            case HousingAutoVisitStage.TeleportingToHouse:
+                if (plugin.Housing.IsInsideOwnEstate(currentTargetType) && !plugin.Condition[ConditionFlag.BetweenAreas])
                 {
                     Stage = HousingAutoVisitStage.VerifyingIndoor;
-                    StageMessage = "已成功进入个人房室内，正在确认重置 45 天倒计时...";
+                    StageMessage = $"{progressPrefix}已进入{typeLabel}室内，正在确认重置 45 天倒计时...";
                     stageStartedUtc = nowUtc;
                     break;
                 }
 
-                // 等 Lifestream 执行完毕（至少给 3 秒让 /li home 真正启动）
+                // 等 Lifestream 执行完毕（至少给 3 秒让 /li 指令真正启动）
                 if (elapsed >= 3.0 && !plugin.IsLifestreamBusy() && !plugin.Condition[ConditionFlag.BetweenAreas])
                 {
-                    if (plugin.Housing.IsInOwnPersonalDistrictOutside())
+                    if (plugin.Housing.IsInOwnEstateDistrictOutside(currentTargetType))
                     {
                         Stage = HousingAutoVisitStage.WalkingToEntrance;
-                        StageMessage = "已抵达个人房庭院，正在寻路前往房屋入口...";
+                        StageMessage = $"{progressPrefix}已抵达{typeLabel}庭院，正在寻路前往房屋入口...";
                         stageStartedUtc = nowUtc;
                         moveCommandIssued = false;
                         lastActionUtc = DateTime.MinValue;
                         break;
                     }
 
-                    // 传送完毕超过 12 秒仍未在个人房所在住宅区或室内
                     if (elapsed >= 15.0)
                     {
-                        Finish(false, "Lifestream (/li home) 未能抵达个人房所在住宅区，已安全中止保房。");
+                        CompleteCurrentTarget(false, $"{typeLabel}传送未抵达目标住宅区");
                     }
                 }
                 else if (elapsed > 120.0)
                 {
-                    Finish(false, "前往个人房传送超时（120秒），已安全中止。");
+                    CompleteCurrentTarget(false, $"前往{typeLabel}传送超时（120秒）");
                 }
                 break;
 
             case HousingAutoVisitStage.WalkingToEntrance:
-                if (plugin.Housing.IsInsideOwnPersonalHouse())
+                if (plugin.Housing.IsInsideOwnEstate(currentTargetType))
                 {
                     StopVnav();
                     Stage = HousingAutoVisitStage.VerifyingIndoor;
-                    StageMessage = "已进入个人房室内，正在确认重置 45 天倒计时...";
+                    StageMessage = $"{progressPrefix}已进入{typeLabel}室内，正在确认重置 45 天倒计时...";
                     stageStartedUtc = nowUtc;
                     break;
                 }
@@ -234,7 +333,7 @@ public sealed class HousingAutoVisit
                 if (elapsed > 45.0)
                 {
                     StopVnav();
-                    Finish(false, "寻路前往个人房入口超时（45秒），已安全中止。");
+                    CompleteCurrentTarget(false, $"寻路前往{typeLabel}入口超时（45秒）");
                     break;
                 }
 
@@ -245,7 +344,7 @@ public sealed class HousingAutoVisit
                 if (entrance == null)
                 {
                     if (elapsed >= 8.0)
-                        Finish(false, "庭院附近未找到可交互的房屋入口，请确认已设置个人房庭院传送点或 Lifestream 路径。");
+                        CompleteCurrentTarget(false, $"{typeLabel}庭院附近未找到可交互的房屋入口");
                     break;
                 }
 
@@ -253,7 +352,7 @@ public sealed class HousingAutoVisit
                 {
                     StopVnav();
                     Stage = HousingAutoVisitStage.InteractingEntrance;
-                    StageMessage = "已到达个人房门口，正在交互并进入室内...";
+                    StageMessage = $"{progressPrefix}已到达{typeLabel}门口，正在交互并进入室内...";
                     stageStartedUtc = nowUtc;
                     lastActionUtc = DateTime.MinValue;
                     break;
@@ -263,34 +362,33 @@ public sealed class HousingAutoVisit
                 {
                     if (!IsVnavReady())
                     {
-                        StageMessage = "等待 vnavmesh 导航网格就绪...";
+                        StageMessage = $"{progressPrefix}等待 vnavmesh 导航网格就绪...";
                         break;
                     }
 
                     lastActionUtc = nowUtc;
                     moveCommandIssued = TryStartMoveTo(entrance.Position);
                     if (moveCommandIssued)
-                        StageMessage = $"正在走向个人房入口（距离 {dist:F1}m）...";
+                        StageMessage = $"{progressPrefix}正在走向{typeLabel}入口（距离 {dist:F1}m）...";
                 }
                 else if (moveCommandIssued && !IsVnavRunning() && (nowUtc - lastActionUtc).TotalSeconds >= 2.0)
                 {
-                    // vnav 已停下但距离仍偏远，重试一次寻路
                     moveCommandIssued = false;
                 }
                 break;
 
             case HousingAutoVisitStage.InteractingEntrance:
-                if (plugin.Housing.IsInsideOwnPersonalHouse() && !plugin.Condition[ConditionFlag.BetweenAreas])
+                if (plugin.Housing.IsInsideOwnEstate(currentTargetType) && !plugin.Condition[ConditionFlag.BetweenAreas])
                 {
                     Stage = HousingAutoVisitStage.VerifyingIndoor;
-                    StageMessage = "已进入个人房室内，正在确认重置 45 天倒计时...";
+                    StageMessage = $"{progressPrefix}已进入{typeLabel}室内，正在确认重置 45 天倒计时...";
                     stageStartedUtc = nowUtc;
                     break;
                 }
 
                 if (elapsed > 25.0)
                 {
-                    Finish(false, "交互个人房入口超时（25秒），已安全中止。");
+                    CompleteCurrentTarget(false, $"交互{typeLabel}入口超时（25秒）");
                     break;
                 }
 
@@ -302,22 +400,19 @@ public sealed class HousingAutoVisit
 
                 lastActionUtc = nowUtc;
 
-                // 优先处理进屋确认框 SelectYesno / SelectString
                 if (TryConfirmEnterHouseDialog())
                     break;
 
                 var door = FindNearestHouseEntrance(out var doorDist);
                 if (door != null && doorDist <= 5.0f)
-                {
                     InteractWithObject(door);
-                }
                 break;
 
             case HousingAutoVisitStage.VerifyingIndoor:
-                if (!plugin.Housing.IsInsideOwnPersonalHouse())
+                if (!plugin.Housing.IsInsideOwnEstate(currentTargetType))
                 {
                     if (elapsed > 6.0)
-                        Finish(false, "未能确认进入个人房室内状态。");
+                        CompleteCurrentTarget(false, $"未能确认进入{typeLabel}室内");
                     break;
                 }
 
@@ -325,35 +420,103 @@ public sealed class HousingAutoVisit
                 if (elapsed >= 2.5)
                 {
                     plugin.Housing.ForceScanNow();
-                    Finish(true, "已成功进入个人房室内并重置 45 天保房倒计时！");
+                    plugin.Housing.RecordAutoVisitOutcome(
+                        true,
+                        $"已进入{typeLabel}室内并重置 45 天倒计时",
+                        markVisitedEstateType: currentTargetType);
+                    CompleteCurrentTarget(true, $"{typeLabel}已重置 45 天");
+                }
+                break;
+
+            case HousingAutoVisitStage.TransitioningNext:
+                // 停稳 Lifestream / 切图缓冲 1.5 秒再前往下一栋房屋
+                if (elapsed >= 1.5 && !plugin.IsLifestreamBusy() && !plugin.Condition[ConditionFlag.BetweenAreas])
+                {
+                    BeginNextTarget();
+                }
+                else if (elapsed > 15.0)
+                {
+                    BeginNextTarget();
                 }
                 break;
         }
     }
 
-    private void Finish(bool success, string message)
+    private void CompleteCurrentTarget(bool success, string detail)
     {
-        Stage = HousingAutoVisitStage.Idle;
-        StageMessage = message;
-        moveCommandIssued = false;
         StopMovement();
 
-        plugin.Housing.RecordAutoVisitOutcome(success, message, markPersonalVisited: success);
         if (success)
         {
-            plugin.ChatGui.Print($"[SubGuard] {message}");
-            plugin.Log.Information("[SubGuard.HousingAutoVisit] {Msg}", message);
+            succeededTargets.Add(FormatTypeName(currentTargetType));
+            plugin.ChatGui.Print($"[SubGuard] ✓ {detail}。");
         }
         else
         {
-            plugin.ChatGui.PrintError($"[SubGuard] {message}");
-            plugin.Log.Warning("[SubGuard.HousingAutoVisit] {Msg}", message);
+            failedTargets.Add($"{FormatTypeName(currentTargetType)}（{detail}）");
+            plugin.ChatGui.PrintError($"[SubGuard] ✗ {detail}。");
+        }
+
+        if (targetQueue.Count > 0)
+        {
+            Stage = HousingAutoVisitStage.TransitioningNext;
+            StageMessage = $"已完成 {FormatTypeName(currentTargetType)}，准备前往下一处房产...";
+            stageStartedUtc = DateTime.UtcNow;
+        }
+        else
+        {
+            FinishWholeRun();
+        }
+    }
+
+    private void FinishWholeRun()
+    {
+        Stage = HousingAutoVisitStage.Idle;
+        currentTargetType = string.Empty;
+        moveCommandIssued = false;
+        StopMovement();
+
+        var allOk = failedTargets.Count == 0 && succeededTargets.Count > 0;
+        var modeName = isCalibrationRun ? "一键进屋校准" : "自动保房";
+        string summary;
+        if (allOk)
+        {
+            summary = $"{modeName}全部完成：已进入 {string.Join("、", succeededTargets)} 室内并重置 45 天保房倒计时！";
+        }
+        else if (succeededTargets.Count > 0)
+        {
+            summary = $"{modeName}部分完成：成功 {string.Join("、", succeededTargets)}；未完成 {string.Join("；", failedTargets)}";
+        }
+        else
+        {
+            summary = $"{modeName}未完成：{string.Join("；", failedTargets)}";
+        }
+
+        StageMessage = summary;
+        plugin.Housing.RecordAutoVisitOutcome(allOk, summary, markVisitedEstateType: null);
+
+        if (allOk)
+        {
+            plugin.ChatGui.Print($"[SubGuard] {summary}");
+            plugin.Log.Information("[SubGuard.HousingAutoVisit] {Msg}", summary);
+        }
+        else
+        {
+            plugin.ChatGui.PrintError($"[SubGuard] {summary}");
+            plugin.Log.Warning("[SubGuard.HousingAutoVisit] {Msg}", summary);
         }
 
         var cb = onCompletedCallback;
         onCompletedCallback = null;
-        cb?.Invoke(success, message);
+        cb?.Invoke(allOk, summary);
     }
+
+    private static string FormatTypeName(string estateType) => estateType switch
+    {
+        "FreeCompany" => "部队房屋",
+        "Personal" => "个人房屋",
+        _ => estateType
+    };
 
     private IGameObject? FindNearestHouseEntrance(out float distance)
     {
@@ -432,11 +595,9 @@ public sealed class HousingAutoVisit
                 }
             }
 
-            // 极少数情况弹出选项列表 SelectString（例如带私人房间/工坊等入口）
             var sel = plugin.GameGui.GetAddonByName<AddonSelectString>("SelectString");
             if (sel != null && sel->AtkUnitBase.IsVisible && sel->PopupMenu.PopupMenu.List != null)
             {
-                var list = sel->PopupMenu.PopupMenu.List;
                 var cnt = sel->PopupMenu.PopupMenu.EntryCount;
                 for (var i = 0; i < cnt; i++)
                 {
@@ -445,6 +606,7 @@ public sealed class HousingAutoVisit
                     var text = System.Runtime.InteropServices.Marshal.PtrToStringUTF8((IntPtr)entry) ?? string.Empty;
                     if (text.Contains("进入房屋", StringComparison.Ordinal)
                         || text.Contains("进入个人房屋", StringComparison.Ordinal)
+                        || text.Contains("进入部队房屋", StringComparison.Ordinal)
                         || text.Contains("Enter the estate hall", StringComparison.OrdinalIgnoreCase))
                     {
                         sel->AtkUnitBase.FireCallbackInt(i);

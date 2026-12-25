@@ -281,19 +281,24 @@ public sealed class HousingMonitor : IDisposable
         }
     }
 
-    public unsafe bool HasCurrentCharacterPersonalEstate()
+    public unsafe bool HasCurrentCharacterPersonalEstate() => HasCurrentCharacterEstate("Personal");
+
+    public unsafe bool HasCurrentCharacterEstate(string estateType)
     {
         if (!plugin.ClientState.IsLoggedIn || !plugin.PlayerState.IsLoaded)
             return false;
 
         try
         {
-            if (HousingManager.GetOwnedHouseId(EstateType.PersonalEstate, 0).Id != 0)
+            var type = estateType.Equals("FreeCompany", StringComparison.OrdinalIgnoreCase)
+                ? EstateType.FreeCompanyEstate
+                : EstateType.PersonalEstate;
+            if (HousingManager.GetOwnedHouseId(type, 0).Id != 0)
                 return true;
         }
         catch { }
 
-        return GetCurrentCharacterEstate("Personal") != null;
+        return GetCurrentCharacterEstate(estateType) != null;
     }
 
     public EstateRecord? GetCurrentCharacterEstate(string estateType)
@@ -306,7 +311,9 @@ public sealed class HousingMonitor : IDisposable
         return ch.Estates.FirstOrDefault(e => e.EstateType.Equals(estateType, StringComparison.OrdinalIgnoreCase));
     }
 
-    public unsafe bool IsInsideOwnPersonalHouse()
+    public bool IsInsideOwnPersonalHouse() => IsInsideOwnEstate("Personal");
+
+    public unsafe bool IsInsideOwnEstate(string estateType)
     {
         if (!plugin.ClientState.IsLoggedIn || !plugin.PlayerState.IsLoaded)
             return false;
@@ -314,18 +321,26 @@ public sealed class HousingMonitor : IDisposable
         try
         {
             var hm = HousingManager.Instance();
-            if (hm == null || !hm->IsInside() || hm->IsInWorkshop())
+            if (hm == null)
                 return false;
 
-            var personalId = HousingManager.GetOwnedHouseId(EstateType.PersonalEstate, 0);
-            if (personalId.Id == 0)
+            var isFc = estateType.Equals("FreeCompany", StringComparison.OrdinalIgnoreCase);
+            if (isFc && hm->IsInWorkshop())
+                return true;
+
+            if (!hm->IsInside() || hm->IsInWorkshop())
+                return false;
+
+            var ownedId = HousingManager.GetOwnedHouseId(
+                isFc ? EstateType.FreeCompanyEstate : EstateType.PersonalEstate, 0);
+            if (ownedId.Id == 0)
                 return false;
 
             var curId = hm->GetCurrentIndoorHouseId();
             if (curId.Id == 0)
                 curId = hm->GetCurrentHouseId();
 
-            return MatchesHouse(curId, personalId, hm);
+            return MatchesHouse(curId, ownedId, hm);
         }
         catch
         {
@@ -333,7 +348,9 @@ public sealed class HousingMonitor : IDisposable
         }
     }
 
-    public unsafe bool IsInOwnPersonalDistrictOutside()
+    public bool IsInOwnPersonalDistrictOutside() => IsInOwnEstateDistrictOutside("Personal");
+
+    public unsafe bool IsInOwnEstateDistrictOutside(string estateType)
     {
         if (!plugin.ClientState.IsLoggedIn || !plugin.PlayerState.IsLoaded)
             return false;
@@ -344,11 +361,13 @@ public sealed class HousingMonitor : IDisposable
             if (hm == null || !hm->IsOutside())
                 return false;
 
-            var personalId = HousingManager.GetOwnedHouseId(EstateType.PersonalEstate, 0);
-            if (personalId.Id == 0)
+            var isFc = estateType.Equals("FreeCompany", StringComparison.OrdinalIgnoreCase);
+            var ownedId = HousingManager.GetOwnedHouseId(
+                isFc ? EstateType.FreeCompanyEstate : EstateType.PersonalEstate, 0);
+            if (ownedId.Id == 0)
                 return false;
 
-            return plugin.ClientState.TerritoryType == personalId.TerritoryTypeId;
+            return plugin.ClientState.TerritoryType == ownedId.TerritoryTypeId;
         }
         catch
         {
@@ -388,26 +407,26 @@ public sealed class HousingMonitor : IDisposable
         HousingStatePersistence.SaveAtomic(StateFilePath, Store);
     }
 
-    public void RecordAutoVisitOutcome(bool success, string message, bool markPersonalVisited = false)
+    public void RecordAutoVisitOutcome(bool success, string message, string? markVisitedEstateType = null)
     {
         var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         Store.LastAutoVisitAtUnix = nowUnix;
         Store.LastAutoVisitSuccess = success;
         Store.LastAutoVisitMessage = message;
 
-        if (markPersonalVisited && plugin.PlayerState.IsLoaded)
+        if (!string.IsNullOrEmpty(markVisitedEstateType) && plugin.PlayerState.IsLoaded)
         {
             var charKey = plugin.PlayerState.ContentId.ToString();
             if (Store.Characters.TryGetValue(charKey, out var ch))
             {
-                var personal = ch.Estates.FirstOrDefault(e => e.EstateType == "Personal");
-                if (personal != null)
+                var target = ch.Estates.FirstOrDefault(e => e.EstateType.Equals(markVisitedEstateType, StringComparison.OrdinalIgnoreCase));
+                if (target != null)
                 {
-                    personal.LastVisitedInsideUnix = nowUnix;
-                    personal.LastVisitedSource = "AutoVisit";
-                    personal.OfficialDemolitionNoticeUnix = 0;
-                    personal.OfficialRemainingDays = null;
-                    personal.OfficialNoticeText = string.Empty;
+                    target.LastVisitedInsideUnix = nowUnix;
+                    target.LastVisitedSource = "AutoVisit";
+                    target.OfficialDemolitionNoticeUnix = 0;
+                    target.OfficialRemainingDays = null;
+                    target.OfficialNoticeText = string.Empty;
                     ch.UpdatedAtUnix = nowUnix;
                 }
             }

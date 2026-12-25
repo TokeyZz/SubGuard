@@ -4,7 +4,7 @@
   "Punchline": "归航常驻提醒 + 一键回工房自动收艇 + 产物收益统计 + 青磷水自动确认 + 配套桌面端冷启动",
   "Description": "实时监控部队潜水艇归航时间，配合桌面端 SubGuardManager.exe 实现全天候无人值守收艇与收益统计：\n- 游玩时：有艇归航立即弹出常驻提醒窗（不点不消失，副本/战斗/过场自动暂隐），点一下或超时自动调用 Lifestream + AutoRetainer 回工房收艇、修理、重派并交还控制权。\n- 产物与金币收益统计：自动捕获每次收艇产物，沉船首饰等卖店品按 NPC 售价精准折算，非卖店材料自动对接 Universalis 查板子价，游戏内与桌面端同步查看总收益、日均收益与流水明细。\n- 青磷水自动确认：仅在工房自动化期间自动确认补购青磷水弹窗，彻底解决国服买油卡住。\n- 冷启动托管：识别桌面端写入的 coldstart.flag，自动标题界面登录收艇并在完成后自动退出游戏。\n- 实时配置体检：内置 /sg 面板配置健康检查与说明页，并附桌面端 SubGuardManager.exe 下载入口。\n\n命令：/sg（或 /subguard）打开主控面板、收益统计与使用说明。",
   "InternalName": "SubGuard",
-  "AssemblyVersion": "1.6.1.0",
+  "AssemblyVersion": "1.6.2.0",
   "ApplicableVersion": "any",
   "DalamudApiLevel": 15,
   "RepoUrl": "https://github.com/TokeyZz/SubGuard",

@@ -899,10 +899,21 @@ public sealed class UiWindows
         if (ImGui.Button("刷新名下房产", new Vector2(110f, 26f)))
             plugin.Housing.ForceScanNow();
         ImGui.SameLine();
-        if (ImGui.Button("打开任务情报 (Ctrl+U)", new Vector2(155f, 26f)))
+        ImGui.BeginDisabled(plugin.HousingAutoVisit.IsBusy);
+        ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.16f, 0.56f, 0.28f, 1.0f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.22f, 0.68f, 0.36f, 1.0f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.12f, 0.45f, 0.22f, 1.0f));
+        if (ImGui.Button("一键进屋校准全部房屋", new Vector2(168f, 26f)))
+            plugin.HousingAutoVisit.StartCalibrateAllHouses();
+        ImGui.PopStyleColor(3);
+        ImGui.EndDisabled();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("自动依次传送并走进名下所有有 45 天期限的房屋（个人房 + 部队房）室内，真实重置并校准精确到期时间（/sg calibrate）。");
+        ImGui.SameLine();
+        if (ImGui.Button("打开任务情报 (Ctrl+U)", new Vector2(150f, 26f)))
             plugin.Housing.OpenTimersWindow();
         ImGui.SameLine();
-        if (ImGui.Button("测试房屋提醒弹窗", new Vector2(130f, 26f)))
+        if (ImGui.Button("测试弹窗", new Vector2(78f, 26f)))
             plugin.Housing.IsTestAlertActive = true;
 
         ImGui.Spacing();
@@ -1012,9 +1023,12 @@ public sealed class UiWindows
         ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.16f, 0.52f, 0.32f, 1.0f));
         ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.22f, 0.64f, 0.40f, 1.0f));
         ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.12f, 0.42f, 0.25f, 1.0f));
-        if (ImGui.Button("立即测试自动进个人房保房 (/sg house)", new Vector2(250f, 28f)))
-            plugin.HousingAutoVisit.StartAutoVisit(isManualTest: true);
+        if (ImGui.Button("一键进屋校准全部房屋 (/sg calibrate)", new Vector2(248f, 28f)))
+            plugin.HousingAutoVisit.StartCalibrateAllHouses();
         ImGui.PopStyleColor(3);
+        ImGui.SameLine();
+        if (ImGui.Button("仅测个人房 (/sg house)", new Vector2(155f, 28f)))
+            plugin.HousingAutoVisit.StartAutoVisit(isManualTest: true);
         ImGui.EndDisabled();
 
         if (plugin.HousingAutoVisit.IsBusy)

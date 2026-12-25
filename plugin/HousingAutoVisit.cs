@@ -449,12 +449,12 @@ public sealed class HousingAutoVisit
         if (success)
         {
             succeededTargets.Add(FormatTypeName(currentTargetType));
-            plugin.ChatGui.Print($"[SubGuard] ✓ {detail}。");
+            plugin.ChatGui.Print($"[SubGuard] [完成] {detail}。");
         }
         else
         {
             failedTargets.Add($"{FormatTypeName(currentTargetType)}（{detail}）");
-            plugin.ChatGui.PrintError($"[SubGuard] ✗ {detail}。");
+            plugin.ChatGui.PrintError($"[SubGuard] [失败] {detail}。");
         }
 
         if (targetQueue.Count > 0)

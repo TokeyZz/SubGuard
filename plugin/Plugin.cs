@@ -155,7 +155,7 @@ public sealed class Plugin : IDalamudPlugin
 
         CommandManager.AddHandler(CommandMain, new CommandInfo(OnCommand)
         {
-            HelpMessage = "打开 SubGuard 潜水艇管家面板。子命令：collect（一键回去收艇）、stop（急停）、test（测试归航弹窗）"
+            HelpMessage = "打开 SubGuard 主面板。子命令：collect（一键收艇）、calibrate（一键校准全部房屋）、house（个人房保房）、stop（急停）、test（测试归航弹窗）"
         });
         CommandManager.AddHandler(CommandShort, new CommandInfo(OnCommand)
         {
@@ -530,7 +530,7 @@ public sealed class Plugin : IDalamudPlugin
             StageMessage = "已抵达部队工房";
             if (!hasAr)
             {
-                ChatGui.Print("[SubGuard] 已抵达部队工房！当前未安装 AutoRetainer，请点击航行管制面板（DailyRoutines 会接管收取），或安装 AutoRetainer 实现全自动收艇与修理。");
+                ChatGui.Print("[SubGuard] 已抵达部队工房！当前未安装 AutoRetainer，请手动点击航行管制面板收取，或安装 AutoRetainer 实现全自动收艇与修理。");
             }
             else
             {

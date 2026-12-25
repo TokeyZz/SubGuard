@@ -82,7 +82,7 @@ public static class ConfigHealthChecker
 
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(arPath, Encoding.UTF8));
+            using var doc = JsonDocument.Parse(ReadAllTextShared(arPath));
             var root = doc.RootElement;
 
             var mmType = root.TryGetProperty("MultiModeType", out var mmEl) && mmEl.TryGetInt32(out var mmV) ? mmV : 0;
@@ -233,7 +233,7 @@ public static class ConfigHealthChecker
 
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(lsPath, Encoding.UTF8));
+            using var doc = JsonDocument.Parse(ReadAllTextShared(lsPath));
             var okFc = 0;
             if (doc.RootElement.TryGetProperty("HousePathDatas", out var arr) && arr.ValueKind == JsonValueKind.Array)
             {
@@ -276,7 +276,7 @@ public static class ConfigHealthChecker
 
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(launcherPath, Encoding.UTF8));
+            using var doc = JsonDocument.Parse(ReadAllTextShared(launcherPath));
             var root = doc.RootElement;
             var dalamudOn = root.TryGetProperty("Dalamud", out var dEl) && dEl.TryGetProperty("Enabled", out var de) && de.ValueKind == JsonValueKind.True;
             var autoLogin = root.TryGetProperty("Login", out var lEl) && lEl.TryGetProperty("AutoLoginToLastAccount", out var al) && al.ValueKind == JsonValueKind.True;
@@ -295,5 +295,12 @@ public static class ConfigHealthChecker
             });
         }
         catch { }
+    }
+
+    private static string ReadAllTextShared(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var sr = new StreamReader(fs, Encoding.UTF8);
+        return sr.ReadToEnd();
     }
 }

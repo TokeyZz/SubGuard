@@ -312,7 +312,7 @@
                                 <TextBlock Text="SubGuard" FontSize="15.5" FontWeight="Bold" Foreground="#F6F8FC" />
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="FF14 潜水艇管家" FontSize="11" Foreground="#738099" />
-                                    <TextBlock x:Name="SidebarVersionText" Text="v1.1.0.0" FontSize="10.5" Foreground="#53617A" Margin="5,0,0,0" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="SidebarVersionText" Text="v1.6.5.0" FontSize="10.5" Foreground="#53617A" Margin="5,0,0,0" VerticalAlignment="Center" />
                                 </StackPanel>
                             </StackPanel>
                         </StackPanel>
@@ -1270,7 +1270,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-                                            <TextBlock x:Name="CurrentVersionText" Text="当前版本：v1.1.0.0" FontSize="13.5" FontWeight="SemiBold" Foreground="#EFF4FC" />
+                                            <TextBlock x:Name="CurrentVersionText" Text="当前版本：v1.6.5.0" FontSize="13.5" FontWeight="SemiBold" Foreground="#EFF4FC" />
                                             <TextBlock x:Name="UpdateStatusText" Text="尚未检查更新" FontSize="12" Foreground="#8895AE" Margin="0,3,0,0" TextWrapping="Wrap" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -1351,7 +1351,7 @@
                                         <Border Grid.Column="0" Background="#121722" BorderBrush="#26324A" BorderThickness="1" CornerRadius="10" Padding="13,11">
                                             <StackPanel>
                                                 <TextBlock Text="① 桌面端 · SubGuardManager.exe" FontSize="13" FontWeight="SemiBold" Foreground="#69C0FF" Margin="0,0,0,6" />
-                                                <TextBlock Text="• 负责【游戏未启动时】的极低占用后台监控（待机约 2MB 内存、0% CPU）。&#10;• 读 state.json 感知归航（关机错过归航时间时，下次开机后也会立刻补检），右下角弹出不抢焦点的独立浮窗与轻柔风铃音（无视系统通知静音）。&#10;• 点击弹窗立即收艇或弹窗超时未操作时，写入 coldstart.flag，自动拉起 XIVLauncherCN 并点击「启动游戏」（兼容启动器自更新日志弹窗，遇到「更新游戏」安全跳过）。&#10;• 游戏关闭时可一键体检与安全修复依赖插件配置。"
+                                                <TextBlock Text="• 负责【游戏未启动时】的极低占用后台监控（待机约 2MB 内存、0% CPU）。&#10;• 读 state.json / housing_state.json 感知潜水艇归航与房屋到期预警，右下角弹出不抢焦点的独立浮窗与轻柔风铃音（无视系统通知静音）。&#10;• 点击弹窗立即收艇或弹窗超时未操作时，写入 coldstart.flag，自动拉起 XIVLauncherCN 并点击「启动游戏」（兼容启动器自更新日志弹窗，遇到「更新游戏」安全跳过）。&#10;• 支持「🌙 A 游精简」独立可视化插件白名单开关，以及离线一键体检修复依赖插件配置。"
                                                            FontSize="12" Foreground="#C5D0E4" LineHeight="20" TextWrapping="Wrap" />
                                             </StackPanel>
                                         </Border>
@@ -1359,7 +1359,7 @@
                                         <Border Grid.Column="2" Background="#121722" BorderBrush="#263B32" BorderThickness="1" CornerRadius="10" Padding="13,11">
                                             <StackPanel>
                                                 <TextBlock Text="② 游戏内 · SubGuard 卫月插件" FontSize="13" FontWeight="SemiBold" Foreground="#5FE093" Margin="0,0,0,6" />
-                                                <TextBlock Text="• 负责【游戏运行中】的监控与全自动收艇执行。&#10;• 进工房实时读取内存并同步 4 艘艇精确归航时间给桌面端。&#10;• 平时游玩归航时弹出常驻提醒（不点不消失；战斗/副本/过场自动暂隐），点一下或超时自动传回工房收艇并交还控制权。&#10;• 检测到 coldstart.flag 时，自动在标题界面登录进服 → 联动 Lifestream + AutoRetainer 收艇/自动确认补青磷水/修理/重派 → 收完自动安全退出游戏。"
+                                                <TextBlock Text="• 负责【游戏运行中】的监控、按次收益统计、房屋保房与全自动收艇执行。&#10;• 进工房实时读取内存同步 4 艘艇精确归航时间与产物金币，自动标记他人/外部提前收取。&#10;• 平时游玩归航时弹出常驻提醒（不点不消失；战斗/副本/过场自动暂隐），点一下或超时自动传回工房收艇并交还控制权。&#10;• 监控个人房与部队房 45 天防拆倒计时（支持 /sg calibrate 一键进屋校准），满 25 天未进个人房时冷启动收完艇可顺路进门保房再自动安全退出游戏。"
                                                            FontSize="12" Foreground="#C5D0E4" LineHeight="20" TextWrapping="Wrap" />
                                             </StackPanel>
                                         </Border>
@@ -1386,7 +1386,7 @@
                                                    FontSize="12"
                                                    Foreground="#D7E2F5"
                                                    LineHeight="21"
-                                                   Text="/sg  或  /subguard          打开 / 关闭游戏内主控面板与实时配置体检&#10;/sg collect                 立即一键传送回部队工房收艇，收完自动交还控制权&#10;/sg stop                    急停并立即关闭 AutoRetainer / Lifestream 自动化&#10;/sg test                    预览游戏内归航常驻提醒弹窗" />
+                                                   Text="/sg  或  /subguard          打开 / 关闭游戏内主面板（舰队 / 房屋 / 收益 / 设置）&#10;/sg collect                 立即一键传送回部队工房收艇，收完自动交还控制权&#10;/sg calibrate               一键依次进入名下个人房与部队房室内完成 45 天精确校准&#10;/sg house                   单独测试自动传送并进入个人房保房&#10;/sg stop                    急停并立即关闭收艇与保房自动化&#10;/sg test                    预览游戏内归航常驻提醒弹窗" />
                                     </Border>
                                 </StackPanel>
                             </Border>

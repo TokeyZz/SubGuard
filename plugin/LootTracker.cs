@@ -665,7 +665,7 @@ public sealed class LootTracker
                 SaveToDiskLocked();
             }
 
-            LastPriceStatus = $"✓ 已刷新 {updatedItems} 条可交易材料的 Universalis 板子价（{DateTime.Now:HH:mm:ss}）。";
+            LastPriceStatus = $"已刷新 {updatedItems} 条可交易材料的 Universalis 板子价（{DateTime.Now:HH:mm:ss}）。";
             plugin.Log.Information("[SubGuard] {Msg}", LastPriceStatus);
         }
         catch (Exception ex)

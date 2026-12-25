@@ -15,7 +15,7 @@ public sealed class SubGuardConfig : IPluginConfiguration
     /// <summary>战斗或副本期间暂时隐藏弹窗，脱战出本后立即恢复显示</summary>
     public bool HidePopupInCombatOrDuty { get; set; } = true;
 
-    /// <summary>点击“稍后提醒”后的延迟分钟数</summary>
+    /// <summary>点击“延后提醒”后的延迟分钟数</summary>
     public int SnoozeMinutes { get; set; } = 30;
 
     /// <summary>归航弹窗出现后若长时间未点击任何按钮，自动触发回工房收艇</summary>

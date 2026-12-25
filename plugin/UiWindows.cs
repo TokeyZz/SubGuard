@@ -540,15 +540,13 @@ public sealed class UiWindows
         // 3. 底部紧凑依赖插件 & 配置体检状态条
         DrawCard("OverviewDepsStrip", () =>
         {
-            ImGui.TextColored(ColMuted, "依赖插件：");
+            ImGui.TextColored(ColMuted, "核心依赖：");
             ImGui.SameLine();
             DrawPluginPill("Lifestream", plugin.IsPluginLoaded("Lifestream"), required: true);
             ImGui.SameLine(0f, 6f);
             DrawPluginPill("vnavmesh", plugin.IsPluginLoaded("vnavmesh"), required: true);
             ImGui.SameLine(0f, 6f);
-            DrawPluginPill("AutoRetainer", plugin.IsPluginLoaded("AutoRetainer"), required: false);
-            ImGui.SameLine(0f, 6f);
-            DrawPluginPill("DailyRoutines", plugin.IsPluginLoaded("DailyRoutines"), required: false);
+            DrawPluginPill("AutoRetainer", plugin.IsPluginLoaded("AutoRetainer"), required: true);
 
             ImGui.Spacing();
 
@@ -1679,7 +1677,7 @@ public sealed class UiWindows
     {
         var bg = loaded ? ColPillGreenBg : (required ? ColPillRedBg : ColPillAmberBg);
         var fg = loaded ? ColGreen : (required ? ColRed : ColAmber);
-        var label = loaded ? $"✓ {name}" : (required ? $"✕ {name}" : $"○ {name}");
+        var label = loaded ? $"{name} · 已加载" : (required ? $"{name} · 缺失" : $"{name} · 未装");
         DrawPillBadge(label, bg, fg);
     }
 

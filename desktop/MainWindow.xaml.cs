@@ -188,6 +188,13 @@ public partial class MainWindow : Window
     private static readonly MediaBrush BrushErrBadgeBg = Freeze(MediaColor.FromRgb(68, 28, 34));
     private static readonly MediaBrush BrushWarnBadgeFg = Freeze(MediaColor.FromRgb(248, 198, 92));
     private static readonly MediaBrush BrushErrBadgeFg = Freeze(MediaColor.FromRgb(252, 135, 145));
+    private static readonly MediaBrush BrushNeutralBadgeBg = Freeze(MediaColor.FromRgb(29, 38, 56));
+    private static readonly MediaBrush BrushNeutralBadgeBorder = Freeze(MediaColor.FromRgb(45, 58, 84));
+    private static readonly MediaBrush BrushNeutralBadgeFg = Freeze(MediaColor.FromRgb(148, 166, 199));
+    private static readonly MediaBrush BrushPausedBadgeBg = Freeze(MediaColor.FromRgb(30, 37, 52));
+    private static readonly MediaBrush BrushPausedBadgeFg = Freeze(MediaColor.FromRgb(156, 170, 196));
+    private static readonly MediaBrush BrushMutedBlueText = Freeze(MediaColor.FromRgb(159, 176, 206));
+    private static readonly MediaBrush BrushAfkWarnBadgeBg = Freeze(MediaColor.FromRgb(61, 46, 22));
 
     private readonly ManagerConfig config;
     private readonly ObservableCollection<SubCardModel> subCards = [];
@@ -199,6 +206,9 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<HousingEstateRowVm> housingEstateRows = [];
     private List<AfkPluginCandidate> cachedAfkCandidates = [];
     private HousingSnapshot latestHousing = new();
+    private long lastHousingUiUpdatedAtUnix = -1;
+    private long lastHousingUiRefreshTickSec = -1;
+    private int lastHousingUiWarnDays = -1;
     private LootDashboardReport? lastEarningsReport;
     private readonly DispatcherTimer tickTimer;
     private readonly DispatcherTimer savedToastTimer;
@@ -590,7 +600,8 @@ public partial class MainWindow : Window
 
         var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var readySubs = latestSubs.Where(s => s.IsReady(nowUnix)).ToList();
-        var gameRunning = SubDataReader.IsGameRunning(strictProcessCheck: readySubs.Count > 0 || IsVisible);
+        // 仅在真正有艇归航（即将弹窗/冷启动）时才做严格进程快照，平时用零分配 FindWindow 即可
+        var gameRunning = SubDataReader.IsGameRunning(strictProcessCheck: readySubs.Count > 0);
         UpdateTickFrequency(nowUnix, readySubs.Count > 0);
 
         // 刷新界面卡片与状态文字（原地更新避免每秒重建闪烁）
@@ -1063,20 +1074,34 @@ public partial class MainWindow : Window
         if (!IsVisible && !forceRead)
             return;
 
+        // 节流：数据未变且预警阈值未变时，每 30 秒才刷新一次 UI 文本与卡片，避免每秒清空重建 WPF 列表
+        if (!forceRead
+            && latestHousing.UpdatedAtUnix == lastHousingUiUpdatedAtUnix
+            && warnDays == lastHousingUiWarnDays
+            && lastHousingUiRefreshTickSec > 0
+            && (nowUnix - lastHousingUiRefreshTickSec) < 30
+            && (NavHousing.IsChecked != true || housingEstateRows.Count == latestHousing.Estates.Count))
+        {
+            return;
+        }
+        lastHousingUiUpdatedAtUnix = latestHousing.UpdatedAtUnix;
+        lastHousingUiWarnDays = warnDays;
+        lastHousingUiRefreshTickSec = nowUnix;
+
         // 1. 概览页快捷状态条 + 独立页 Hero 卡片
         if (latestHousing.Estates.Count == 0)
         {
             OverviewHousingBadgeText.Text = "待同步";
-            OverviewHousingBadge.Background = Freeze(MediaColor.FromRgb(29, 38, 56));
-            OverviewHousingBadge.BorderBrush = Freeze(MediaColor.FromRgb(45, 58, 84));
-            OverviewHousingBadgeText.Foreground = Freeze(MediaColor.FromRgb(148, 166, 199));
+            OverviewHousingBadge.Background = BrushNeutralBadgeBg;
+            OverviewHousingBadge.BorderBrush = BrushNeutralBadgeBorder;
+            OverviewHousingBadgeText.Foreground = BrushNeutralBadgeFg;
             OverviewHousingSubText.Text = "登录游戏加载 SubGuard v1.6.0+ 后自动识别名下个人房/部队房并同步 45 天防拆计时。";
             OverviewHousingCard.BorderBrush = BrushDefaultBorder;
 
             HousingHeroBadgeText.Text = "暂未同步";
-            HousingHeroBadge.Background = OverviewHousingBadge.Background;
-            HousingHeroBadge.BorderBrush = OverviewHousingBadge.BorderBrush;
-            HousingHeroBadgeText.Foreground = OverviewHousingBadgeText.Foreground;
+            HousingHeroBadge.Background = BrushNeutralBadgeBg;
+            HousingHeroBadge.BorderBrush = BrushNeutralBadgeBorder;
+            HousingHeroBadgeText.Foreground = BrushNeutralBadgeFg;
         }
         else if (warnings.Count > 0)
         {
@@ -1133,80 +1158,83 @@ public partial class MainWindow : Window
             HousingHeroBadgeText.Foreground = OverviewHousingBadgeText.Foreground;
         }
 
-        // 2. 独立页房产卡片列表
-        housingEstateRows.Clear();
-        foreach (var est in latestHousing.Estates)
+        // 2. 独立页房产卡片列表（仅在处于房屋保房页或强制刷新时构建 ViewModel，减少无关页面分配）
+        if (NavHousing.IsChecked == true || forceRead)
         {
-            var level = est.GetAlertLevel(nowUnix, warnDays);
-            var rem = est.GetEstimatedDaysRemaining(nowUnix);
+            housingEstateRows.Clear();
+            foreach (var est in latestHousing.Estates)
+            {
+                var level = est.GetAlertLevel(nowUnix, warnDays);
+                var rem = est.GetEstimatedDaysRemaining(nowUnix);
 
-            var (typeBg, typeFg) = est.EstateType switch
-            {
-                "Personal" => (BrushDevBadgeBg, BrushDevBadgeFg),
-                "FreeCompany" => (BrushMbBadgeBg, BrushMbBadgeFg),
-                _ => (Freeze(MediaColor.FromRgb(30, 37, 52)), Freeze(MediaColor.FromRgb(150, 165, 192)))
-            };
-
-            var (stBg, stFg, cardBd, progBrush, remLabel) = level switch
-            {
-                HousingAlertLevel.Critical => (BrushErrBadgeBg, BrushErrBadgeFg, BrushErrBorder, BrushErrDot,
-                    est.HasActiveOfficialNotice ? $"官方预警 · 剩 {rem ?? 0:F1} 天" : $"紧急 · 剩 {rem ?? 0:F1} 天"),
-                HousingAlertLevel.Warning => (BrushWarnBadgeBg, BrushWarnBadgeFg, BrushWarnBorder, BrushWarnDot,
-                    est.HasActiveOfficialNotice ? $"官方预警 · 剩 {rem ?? 0:F1} 天" : $"需保房 · 剩 {rem ?? 0:F1} 天"),
-                HousingAlertLevel.Normal => (BrushOkBadgeBg, BrushReadyText, BrushDefaultBorder, BrushReadyDot,
-                    $"安全 · 剩 {rem ?? 45:F1} 天"),
-                HousingAlertLevel.Paused => (Freeze(MediaColor.FromRgb(30, 37, 52)), Freeze(MediaColor.FromRgb(156, 170, 196)), BrushDefaultBorder, BrushIdleDot,
-                    "官方暂停拆房"),
-                _ => (BrushMbBadgeBg, BrushMbBadgeFg, BrushDefaultBorder, BrushSailingDot,
-                    "待进屋校准")
-            };
-
-            string detail;
-            if (est.HasActiveOfficialNotice)
-            {
-                var t = DateTimeOffset.FromUnixTimeSeconds(est.OfficialDemolitionNoticeUnix).ToLocalTime().ToString("MM-dd HH:mm");
-                detail = $"已于 {t} 捕获游戏内官方自动拆除准备通知：{est.OfficialNoticeText}";
-            }
-            else if (est.LastVisitedInsideUnix > 0)
-            {
-                var t = DateTimeOffset.FromUnixTimeSeconds(est.LastVisitedInsideUnix).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
-                var expireAt = DateTimeOffset.FromUnixTimeSeconds(est.LastVisitedInsideUnix + (long)(45 * 86400)).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
-                detail = $"上次进屋：{t}  ·  预计拆房日期：{expireAt}";
-            }
-            else
-            {
-                detail = "尚未记录本机进屋时间。进一次该房屋室内即可自动开始 45 天倒计时，或在游戏内 /sg → 房屋保房手动校准。";
-            }
-
-            var srcTag = est.HasActiveOfficialNotice ? "数据源：官方拆房预警"
-                : est.LastVisitedSource switch
+                var (typeBg, typeFg) = est.EstateType switch
                 {
-                    "AutoVisit" => "来源：自动保房打卡",
-                    "WorkshopEnter" => "来源：进工坊自动打卡",
-                    "ManualCheckIn" => "来源：手动校准",
-                    "IndoorEnter" => "来源：进屋自动打卡",
-                    _ => "来源：待首次进屋"
+                    "Personal" => (BrushDevBadgeBg, BrushDevBadgeFg),
+                    "FreeCompany" => (BrushMbBadgeBg, BrushMbBadgeFg),
+                    _ => (BrushPausedBadgeBg, BrushPausedBadgeFg)
                 };
 
-            housingEstateRows.Add(new HousingEstateRowVm
-            {
-                TypeLabel = est.EstateTypeDisplay,
-                TypeBadgeBg = typeBg,
-                TypeBadgeFg = typeFg,
-                AddressText = est.AddressDisplay,
-                CharacterText = est.CharacterDisplay,
-                RemainingBadgeText = remLabel,
-                StatusBadgeBg = stBg,
-                StatusBadgeFg = stFg,
-                CardBorderBrush = cardBd,
-                ProgressDays = rem ?? 0,
-                ProgressBrush = progBrush,
-                DetailText = detail,
-                SourceTagText = srcTag
-            });
-        }
+                var (stBg, stFg, cardBd, progBrush, remLabel) = level switch
+                {
+                    HousingAlertLevel.Critical => (BrushErrBadgeBg, BrushErrBadgeFg, BrushErrBorder, BrushErrDot,
+                        est.HasActiveOfficialNotice ? $"官方预警 · 剩 {rem ?? 0:F1} 天" : $"紧急 · 剩 {rem ?? 0:F1} 天"),
+                    HousingAlertLevel.Warning => (BrushWarnBadgeBg, BrushWarnBadgeFg, BrushWarnBorder, BrushWarnDot,
+                        est.HasActiveOfficialNotice ? $"官方预警 · 剩 {rem ?? 0:F1} 天" : $"需保房 · 剩 {rem ?? 0:F1} 天"),
+                    HousingAlertLevel.Normal => (BrushOkBadgeBg, BrushReadyText, BrushDefaultBorder, BrushReadyDot,
+                        $"安全 · 剩 {rem ?? 45:F1} 天"),
+                    HousingAlertLevel.Paused => (BrushPausedBadgeBg, BrushPausedBadgeFg, BrushDefaultBorder, BrushIdleDot,
+                        "官方暂停拆房"),
+                    _ => (BrushMbBadgeBg, BrushMbBadgeFg, BrushDefaultBorder, BrushSailingDot,
+                        "待进屋校准")
+                };
 
-        HousingEmptyText.Visibility = housingEstateRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                string detail;
+                if (est.HasActiveOfficialNotice)
+                {
+                    var t = DateTimeOffset.FromUnixTimeSeconds(est.OfficialDemolitionNoticeUnix).ToLocalTime().ToString("MM-dd HH:mm");
+                    detail = $"已于 {t} 捕获游戏内官方自动拆除准备通知：{est.OfficialNoticeText}";
+                }
+                else if (est.LastVisitedInsideUnix > 0)
+                {
+                    var t = DateTimeOffset.FromUnixTimeSeconds(est.LastVisitedInsideUnix).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+                    var expireAt = DateTimeOffset.FromUnixTimeSeconds(est.LastVisitedInsideUnix + (long)(45 * 86400)).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+                    detail = $"上次进屋：{t}  ·  预计拆房日期：{expireAt}";
+                }
+                else
+                {
+                    detail = "尚未记录本机进屋时间。进一次该房屋室内即可自动开始 45 天倒计时，或在游戏内 /sg → 房屋保房手动校准。";
+                }
+
+                var srcTag = est.HasActiveOfficialNotice ? "数据源：官方拆房预警"
+                    : est.LastVisitedSource switch
+                    {
+                        "AutoVisit" => "来源：自动保房打卡",
+                        "WorkshopEnter" => "来源：进工坊自动打卡",
+                        "ManualCheckIn" => "来源：手动校准",
+                        "IndoorEnter" => "来源：进屋自动打卡",
+                        _ => "来源：待首次进屋"
+                    };
+
+                housingEstateRows.Add(new HousingEstateRowVm
+                {
+                    TypeLabel = est.EstateTypeDisplay,
+                    TypeBadgeBg = typeBg,
+                    TypeBadgeFg = typeFg,
+                    AddressText = est.AddressDisplay,
+                    CharacterText = est.CharacterDisplay,
+                    RemainingBadgeText = remLabel,
+                    StatusBadgeBg = stBg,
+                    StatusBadgeFg = stFg,
+                    CardBorderBrush = cardBd,
+                    ProgressDays = rem ?? 0,
+                    ProgressBrush = progBrush,
+                    DetailText = detail,
+                    SourceTagText = srcTag
+                });
+            }
+
+            HousingEmptyText.Visibility = housingEstateRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         // 3. 模块 B 最近自动保房摘要
         if (latestHousing.LastAutoVisitAtUnix > 0)
@@ -1219,7 +1247,7 @@ public partial class MainWindow : Window
         else
         {
             HousingAutoVisitStatusText.Text = "最近自动保房记录：暂无执行记录（可在游戏内 /sg → 房屋保房 点击立即测试）";
-            HousingAutoVisitStatusText.Foreground = Freeze(MediaColor.FromRgb(159, 176, 206));
+            HousingAutoVisitStatusText.Foreground = BrushMutedBlueText;
         }
     }
 
@@ -1245,7 +1273,7 @@ public partial class MainWindow : Window
             var actTime = st.ActivatedAtUnix > 0
                 ? DateTimeOffset.FromUnixTimeSeconds(st.ActivatedAtUnix).ToLocalTime().ToString("MM-dd HH:mm")
                 : "未知时间";
-            var badgeBg = Freeze(MediaColor.FromRgb(61, 46, 22));
+            var badgeBg = BrushAfkWarnBadgeBg;
             var desc = $"已于 {actTime} 开启：仅保留 {st.KeepPlugins.Count} 个收艇插件（{string.Join(" / ", st.KeepPlugins)}），已安全备份并暂停 {st.DisabledBackupCount} 个其余插件；回归后关闭此开关即可一键精准还原。";
 
             AfkModeCard.BorderBrush = BrushWarnBorder;
@@ -1267,9 +1295,9 @@ public partial class MainWindow : Window
         }
         else
         {
-            var badgeBg = Freeze(MediaColor.FromRgb(29, 38, 56));
-            var badgeBorder = Freeze(MediaColor.FromRgb(45, 58, 84));
-            var badgeFg = Freeze(MediaColor.FromRgb(148, 166, 199));
+            var badgeBg = BrushNeutralBadgeBg;
+            var badgeBorder = BrushNeutralBadgeBorder;
+            var badgeFg = BrushNeutralBadgeFg;
             var devNote = st.CurrentEnabledDevCount > 0 ? $" + {st.CurrentEnabledDevCount} 个本地开发插件" : string.Empty;
             var extraNote = extras.Count > 0 ? $" + {extras.Count} 个额外自选" : string.Empty;
             var desc = st.DalamudConfigExists

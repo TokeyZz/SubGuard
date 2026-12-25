@@ -30,14 +30,28 @@ public static class ConfigHealthChecker
 {
     public static HealthCheckReport Inspect(Plugin plugin)
     {
+        return InspectOffThread(
+            plugin.ConfigDir,
+            plugin.AutoRetainerConfigPath,
+            plugin.PlayerState.IsLoaded ? plugin.PlayerState.ContentId : 0UL,
+            plugin.IsPluginLoaded("Lifestream"),
+            plugin.IsPluginLoaded("vnavmesh"),
+            plugin.IsPluginLoaded("AutoRetainer"));
+    }
+
+    public static HealthCheckReport InspectOffThread(
+        string configDir,
+        string autoRetainerConfigPath,
+        ulong currentCid,
+        bool hasLs,
+        bool hasNav,
+        bool hasAr)
+    {
         var items = new List<HealthCheckItem>();
-        var pluginConfigsRoot = Directory.GetParent(plugin.ConfigDir)?.FullName ?? plugin.ConfigDir;
+        var pluginConfigsRoot = Directory.GetParent(configDir)?.FullName ?? configDir;
         var roamingRoot = Directory.GetParent(pluginConfigsRoot)?.FullName ?? pluginConfigsRoot;
 
         // 1. 必备插件加载状态
-        var hasLs = plugin.IsPluginLoaded("Lifestream");
-        var hasNav = plugin.IsPluginLoaded("vnavmesh");
-        var hasAr = plugin.IsPluginLoaded("AutoRetainer");
         items.Add(new HealthCheckItem
         {
             Category = "插件依赖",
@@ -49,7 +63,7 @@ public static class ConfigHealthChecker
         });
 
         // 2. AutoRetainer 配置检测
-        InspectAutoRetainer(plugin.AutoRetainerConfigPath, plugin.PlayerState.IsLoaded ? plugin.PlayerState.ContentId : 0UL, items);
+        InspectAutoRetainer(autoRetainerConfigPath, currentCid, items);
 
         // 3. Lifestream 部队房与工房路径检测
         var lsPath = Path.Combine(pluginConfigsRoot, "Lifestream", "DefaultConfig.json");

@@ -224,6 +224,16 @@ public sealed class HousingMonitor : IDisposable
     private string lastInsideEstateKey = string.Empty;
     private DateTime lastInsideWriteUtc = DateTime.MinValue;
 
+    // 帧热路径缓存：避免 UiWindows.Draw 每帧重复分配预警列表与查 Excel 表
+    private readonly Dictionary<ushort, string> districtNameCache = [];
+    private List<HousingWarningItem> cachedWarnings = [];
+    private long cachedWarningsMinute = -1;
+    private long storeRevision = 1;
+    private long cachedWarningsRevision = -1;
+    private int cachedWarningsWarnDays = -1;
+    private long cachedTodayMinute = -1;
+    private string cachedTodayDateStr = string.Empty;
+
     public HousingMonitor(Plugin plugin, string stateFilePath)
     {
         this.plugin = plugin;
@@ -390,7 +400,7 @@ public sealed class HousingMonitor : IDisposable
         est.OfficialRemainingDays = null;
         est.OfficialNoticeText = string.Empty;
         ch.UpdatedAtUnix = nowUnix;
-        HousingStatePersistence.SaveAtomic(StateFilePath, Store);
+        SaveStoreAndInvalidate();
         plugin.ChatGui.Print($"[SubGuard] 已手动校准 {est.EstateTypeDisplay}（{est.AddressDisplay}）为今日刚进屋，45 天保房计时已重置。");
     }
 
@@ -404,7 +414,7 @@ public sealed class HousingMonitor : IDisposable
 
         est.DemolitionPaused = !est.DemolitionPaused;
         ch.UpdatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        HousingStatePersistence.SaveAtomic(StateFilePath, Store);
+        SaveStoreAndInvalidate();
     }
 
     public void RecordAutoVisitOutcome(bool success, string message, string? markVisitedEstateType = null)
@@ -432,13 +442,24 @@ public sealed class HousingMonitor : IDisposable
             }
         }
 
-        HousingStatePersistence.SaveAtomic(StateFilePath, Store);
+        SaveStoreAndInvalidate();
     }
 
-    public List<HousingWarningItem> GetWarningEstates()
+    public List<HousingWarningItem> GetWarningEstates(bool forceRecompute = false)
     {
         var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var nowMinute = nowUnix / 60;
         var warnDays = Math.Clamp(plugin.Config.HousingWarnDays, 1, 44);
+        var rev = Volatile.Read(ref storeRevision);
+
+        if (!forceRecompute
+            && cachedWarningsMinute == nowMinute
+            && cachedWarningsRevision == rev
+            && cachedWarningsWarnDays == warnDays)
+        {
+            return cachedWarnings;
+        }
+
         var currentCid = plugin.PlayerState.IsLoaded ? plugin.PlayerState.ContentId.ToString() : string.Empty;
         var list = new List<HousingWarningItem>();
 
@@ -447,7 +468,6 @@ public sealed class HousingMonitor : IDisposable
             var display = string.IsNullOrEmpty(ch.WorldName) ? ch.Name : $"{ch.Name}@{ch.WorldName}";
             foreach (var est in ch.Estates)
             {
-                // 共享房仅作展示，不主动弹窗告警（房主不是自己）；个人房与部队房参与提醒
                 if (est.EstateType == "Shared")
                     continue;
 
@@ -467,10 +487,31 @@ public sealed class HousingMonitor : IDisposable
             }
         }
 
-        return list
-            .OrderByDescending(x => x.Level == HousingAlertLevel.Critical)
-            .ThenBy(x => x.DaysRemaining ?? 999.0)
-            .ToList();
+        if (list.Count > 1)
+        {
+            list.Sort((a, b) =>
+            {
+                var c = (b.Level == HousingAlertLevel.Critical).CompareTo(a.Level == HousingAlertLevel.Critical);
+                return c != 0 ? c : (a.DaysRemaining ?? 999.0).CompareTo(b.DaysRemaining ?? 999.0);
+            });
+        }
+
+        cachedWarnings = list;
+        cachedWarningsMinute = nowMinute;
+        cachedWarningsRevision = rev;
+        cachedWarningsWarnDays = warnDays;
+        return list;
+    }
+
+    private string GetTodayDateStringCached()
+    {
+        var minute = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60;
+        if (cachedTodayMinute != minute)
+        {
+            cachedTodayMinute = minute;
+            cachedTodayDateStr = DateTime.Now.ToString("yyyy-MM-dd");
+        }
+        return cachedTodayDateStr;
     }
 
     public bool ShouldShowInGameReminder(out List<HousingWarningItem> warnings)
@@ -517,8 +558,7 @@ public sealed class HousingMonitor : IDisposable
         if (warnings.Count == 0)
             return false;
 
-        var today = DateTime.Now.ToString("yyyy-MM-dd");
-        if (dismissedTodayDate == today)
+        if (dismissedTodayDate == GetTodayDateStringCached())
             return false;
 
         return true;
@@ -661,7 +701,7 @@ public sealed class HousingMonitor : IDisposable
             if (changed)
             {
                 ch.UpdatedAtUnix = nowUnix;
-                HousingStatePersistence.SaveAtomic(StateFilePath, Store);
+                SaveStoreAndInvalidate();
                 plugin.Log.Information("[SubGuard.Housing] 已同步 {Chara} 的 {Count} 处房产信息。", charName, ch.Estates.Count);
             }
         }
@@ -737,7 +777,7 @@ public sealed class HousingMonitor : IDisposable
             matched.OfficialNoticeText = string.Empty;
             ch.UpdatedAtUnix = nowUnix;
 
-            HousingStatePersistence.SaveAtomic(StateFilePath, Store);
+            SaveStoreAndInvalidate();
             lastInsideEstateKey = matched.EstateKey;
             lastInsideWriteUtc = nowUtc;
 
@@ -942,32 +982,48 @@ public sealed class HousingMonitor : IDisposable
         target.OfficialRemainingDays = parsedDays;
         target.OfficialNoticeText = compactText;
         ch.UpdatedAtUnix = nowUnix;
-        HousingStatePersistence.SaveAtomic(StateFilePath, Store);
+        SaveStoreAndInvalidate();
 
         plugin.Log.Warning("[SubGuard.Housing] 从 {Src} 捕获到官方拆房预警：{Type} ({Addr}) 剩余约 {Days} 天 — {Text}",
             source, target.EstateType, target.AddressDisplay, parsedDays, compactText);
         return true;
     }
 
+    private void SaveStoreAndInvalidate()
+    {
+        HousingStatePersistence.SaveAtomic(StateFilePath, Store);
+        Interlocked.Increment(ref storeRevision);
+    }
+
     private string ResolveDistrictName(ushort territoryId)
     {
+        if (districtNameCache.TryGetValue(territoryId, out var cached))
+            return cached;
+
+        string resolved = string.Empty;
         try
         {
             var row = plugin.DataManager.GetExcelSheet<TerritoryType>()?.GetRowOrDefault(territoryId);
             var name = row?.PlaceName.ValueNullable?.Name.ToString();
             if (!string.IsNullOrWhiteSpace(name))
-                return name;
+                resolved = name;
         }
         catch { }
 
-        return territoryId switch
+        if (string.IsNullOrEmpty(resolved))
         {
-            339 => "海雾村",
-            340 => "薰衣草苗圃",
-            341 => "高脚孤丘",
-            641 => "白银乡",
-            979 => "穹顶皓天",
-            _ => territoryId > 0 ? $"住宅区#{territoryId}" : "未知住宅区"
-        };
+            resolved = territoryId switch
+            {
+                339 => "海雾村",
+                340 => "薰衣草苗圃",
+                341 => "高脚孤丘",
+                641 => "白银乡",
+                979 => "穹顶皓天",
+                _ => territoryId > 0 ? $"住宅区#{territoryId}" : "未知住宅区"
+            };
+        }
+
+        districtNameCache[territoryId] = resolved;
+        return resolved;
     }
 }

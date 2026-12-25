@@ -481,7 +481,7 @@ public sealed class UiWindows
             ImGui.SameLine();
             if (DrawColoredButton("同步 AR 数据", new Vector2(104f, 30f), ColSecBtn, ColSecHover, ColSecActive))
             {
-                plugin.SyncFromAutoRetainerConfig();
+                plugin.SyncFromAutoRetainerConfig(forceReload: true);
                 plugin.GetHealthReport(forceRefresh: true);
             }
 

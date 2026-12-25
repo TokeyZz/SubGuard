@@ -52,6 +52,15 @@ public sealed class Plugin : IDalamudPlugin
     internal readonly UiWindows Ui;
     internal HealthCheckReport? LastHealthReport { get; private set; }
     private DateTime lastHealthCheckUtc = DateTime.MinValue;
+    private int isHealthChecking;
+
+    // 帧热路径缓存：避免每帧重复 LINQ 扫插件列表、重建归航集合与重复读盘
+    private readonly Dictionary<string, (bool Loaded, long CheckedTickMs)> pluginLoadedCache = new(StringComparer.OrdinalIgnoreCase);
+    private List<ReadySubInfo> cachedReadySubs = [];
+    private long cachedReadySubsSecond = -1;
+    private long stateRevision = 1;
+    private long cachedReadySubsRevision = -1;
+    private (bool Exists, DateTime WriteUtc, long Length) lastArConfigStamp;
 
     private readonly ICallGateSubscriber<bool>? lifestreamIsBusy;
     private readonly ICallGateSubscriber<string, string, int>? lifestreamChangeCharacter;
@@ -185,11 +194,39 @@ public sealed class Plugin : IDalamudPlugin
     internal HealthCheckReport GetHealthReport(bool forceRefresh = false)
     {
         var nowUtc = DateTime.UtcNow;
-        if (forceRefresh || LastHealthReport == null || (nowUtc - lastHealthCheckUtc).TotalSeconds >= 10.0)
+        if (LastHealthReport == null)
         {
+            // 首次同步生成轻量报告后立即转后台刷新，避免主界面首次渲染空指针
             LastHealthReport = ConfigHealthChecker.Inspect(this);
             lastHealthCheckUtc = nowUtc;
+            return LastHealthReport;
         }
+
+        if ((forceRefresh || (nowUtc - lastHealthCheckUtc).TotalSeconds >= 15.0)
+            && Interlocked.CompareExchange(ref isHealthChecking, 1, 0) == 0)
+        {
+            lastHealthCheckUtc = nowUtc;
+            var hasLs = IsPluginLoaded("Lifestream");
+            var hasNav = IsPluginLoaded("vnavmesh");
+            var hasAr = IsPluginLoaded("AutoRetainer");
+            var currentCid = PlayerState.IsLoaded ? PlayerState.ContentId : 0UL;
+            var configDir = ConfigDir;
+            var arPath = AutoRetainerConfigPath;
+
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    LastHealthReport = ConfigHealthChecker.InspectOffThread(configDir, arPath, currentCid, hasLs, hasNav, hasAr);
+                }
+                catch { }
+                finally
+                {
+                    Volatile.Write(ref isHealthChecking, 0);
+                }
+            });
+        }
+
         return LastHealthReport;
     }
 
@@ -235,15 +272,29 @@ public sealed class Plugin : IDalamudPlugin
 
     internal bool IsPluginLoaded(string internalName)
     {
+        var nowMs = Environment.TickCount64;
+        if (pluginLoadedCache.TryGetValue(internalName, out var entry) && nowMs - entry.CheckedTickMs < 3000)
+            return entry.Loaded;
+
+        var loaded = false;
         try
         {
-            return PluginInterface.InstalledPlugins.Any(
-                p => p.InternalName.Equals(internalName, StringComparison.OrdinalIgnoreCase) && p.IsLoaded);
+            foreach (var p in PluginInterface.InstalledPlugins)
+            {
+                if (p.InternalName.Equals(internalName, StringComparison.OrdinalIgnoreCase))
+                {
+                    loaded = p.IsLoaded;
+                    break;
+                }
+            }
         }
         catch
         {
-            return false;
+            loaded = false;
         }
+
+        pluginLoadedCache[internalName] = (loaded, nowMs);
+        return loaded;
     }
 
     internal bool IsLifestreamBusy()
@@ -313,11 +364,15 @@ public sealed class Plugin : IDalamudPlugin
             || Condition[ConditionFlag.WatchingCutscene78];
     }
 
-    internal List<ReadySubInfo> GetReadySubmarines()
+    internal List<ReadySubInfo> GetReadySubmarines(bool forceRecompute = false)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var rev = Volatile.Read(ref stateRevision);
+        if (!forceRecompute && cachedReadySubsSecond == now && cachedReadySubsRevision == rev)
+            return cachedReadySubs;
+
         var currentCid = PlayerState.IsLoaded ? PlayerState.ContentId.ToString() : string.Empty;
-        var list = new List<ReadySubInfo>();
+        var list = new List<ReadySubInfo>(4);
 
         foreach (var (charKey, ch) in StateStore.Characters)
         {
@@ -339,7 +394,19 @@ public sealed class Plugin : IDalamudPlugin
             }
         }
 
-        return list.OrderByDescending(x => x.IsCurrentCharacter).ThenBy(x => x.ReturnTime).ToList();
+        if (list.Count > 1)
+        {
+            list.Sort((a, b) =>
+            {
+                var c = b.IsCurrentCharacter.CompareTo(a.IsCurrentCharacter);
+                return c != 0 ? c : a.ReturnTime.CompareTo(b.ReturnTime);
+            });
+        }
+
+        cachedReadySubs = list;
+        cachedReadySubsSecond = now;
+        cachedReadySubsRevision = rev;
+        return list;
     }
 
     internal bool ShouldShowAlertPopup(out List<ReadySubInfo> readySubs)
@@ -551,8 +618,8 @@ public sealed class Plugin : IDalamudPlugin
             TickAlertAutoCollectTimeout();
         }
 
-        // 1.5 在部队工房内高频捕获收艇产物（每 120ms，确保 AutoRetainer 极速收艇也不会漏记）
-        if (Config.EnableLootTracking && IsInWorkshop() && (nowUtc - lastLootScanUtc).TotalMilliseconds >= 120)
+        // 1.5 在部队工房内高频捕获收艇产物（时间短路在前，避免非工房每帧解引用原生指针）
+        if (Config.EnableLootTracking && (nowUtc - lastLootScanUtc).TotalMilliseconds >= 120 && IsInWorkshop())
         {
             lastLootScanUtc = nowUtc;
             Loot.ScanWorkshopLoot();
@@ -1191,6 +1258,7 @@ public sealed class Plugin : IDalamudPlugin
                     Submarines = records
                 };
                 SubStatePersistence.SaveAtomic(StateFilePath, StateStore);
+                Interlocked.Increment(ref stateRevision);
                 Log.Information("[SubGuard] 已更新 {Name} 的 {Count} 艘潜水艇归航时间到 state.json。", charName, records.Count);
             }
         }
@@ -1200,11 +1268,15 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
-    internal void SyncFromAutoRetainerConfig()
+    internal void SyncFromAutoRetainerConfig(bool forceReload = false)
     {
         try
         {
-            if (!File.Exists(AutoRetainerConfigPath))
+            var fi = new FileInfo(AutoRetainerConfigPath);
+            var stamp = fi.Exists ? (true, fi.LastWriteTimeUtc, fi.Length) : (false, DateTime.MinValue, 0L);
+            if (!stamp.Item1)
+                return;
+            if (!forceReload && stamp == lastArConfigStamp)
                 return;
 
             using var fs = new FileStream(AutoRetainerConfigPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -1303,8 +1375,12 @@ public sealed class Plugin : IDalamudPlugin
                 }
             }
 
+            lastArConfigStamp = stamp;
             if (updated)
+            {
                 SubStatePersistence.SaveAtomic(StateFilePath, StateStore);
+                Interlocked.Increment(ref stateRevision);
+            }
         }
         catch (Exception ex)
         {

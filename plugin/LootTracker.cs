@@ -147,6 +147,10 @@ public sealed class LootTracker
 
     private LootHistoryStore store;
     private int isRefreshingPrices;
+    private long dataVersion = 1;
+    private long cachedStatsVersion = -1;
+    private int? cachedStatsScope;
+    private LootSummaryStats? cachedStats;
     public string LastPriceStatus { get; private set; } = string.Empty;
     public bool IsRefreshingPrices => Volatile.Read(ref isRefreshingPrices) == 1;
 
@@ -174,9 +178,16 @@ public sealed class LootTracker
 
     public LootSummaryStats ComputeStats(int? lastSessions = null)
     {
+        var ver = Volatile.Read(ref dataVersion);
+        if (cachedStats != null && cachedStatsVersion == ver && cachedStatsScope == lastSessions)
+            return cachedStats;
+
         List<VoyageLootRecord> allOrdered;
         lock (storeLock)
         {
+            ver = dataVersion;
+            if (cachedStats != null && cachedStatsVersion == ver && cachedStatsScope == lastSessions)
+                return cachedStats;
             allOrdered = store.Voyages.OrderBy(v => v.RecordedAtUnix).ToList();
         }
 
@@ -270,7 +281,7 @@ public sealed class LootTracker
             .Take(20)
             .ToList();
 
-        return new LootSummaryStats
+        var computed = new LootSummaryStats
         {
             SessionCount = effectiveSessions.Count,
             ExternalSessionCount = scopedSessions.Count - effectiveSessions.Count,
@@ -286,6 +297,11 @@ public sealed class LootTracker
             BySubmarine = bySub,
             TopItems = topItems
         };
+
+        cachedStats = computed;
+        cachedStatsScope = lastSessions;
+        cachedStatsVersion = ver;
+        return computed;
     }
 
     private static List<CollectSessionSummary> BuildSessions(List<VoyageLootRecord> orderedAsc)
@@ -382,6 +398,7 @@ public sealed class LootTracker
                 store.Voyages.RemoveRange(0, store.Voyages.Count - MaxStoredVoyages);
 
             SaveToDiskLocked();
+            Interlocked.Increment(ref dataVersion);
             return true;
         }
     }
@@ -394,6 +411,7 @@ public sealed class LootTracker
             knownVoyageKeys.Clear();
             lastSlotFingerprint.Clear();
             SaveToDiskLocked();
+            Interlocked.Increment(ref dataVersion);
         }
     }
 
@@ -546,6 +564,7 @@ public sealed class LootTracker
                     if (store.Voyages.Count > MaxStoredVoyages)
                         store.Voyages.RemoveRange(0, store.Voyages.Count - MaxStoredVoyages);
                     SaveToDiskLocked();
+                    Interlocked.Increment(ref dataVersion);
                 }
 
                 var summaryItems = string.Join("、", mergedItems.Take(3).Select(i => $"{i.ItemName}{(i.IsHq ? "(HQ)" : "")}×{i.Count}"));
@@ -874,6 +893,7 @@ public sealed class LootTracker
 
     private void SaveToDiskLocked()
     {
+        Interlocked.Increment(ref dataVersion);
         var dir = Path.GetDirectoryName(filePath);
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);

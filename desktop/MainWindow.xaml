@@ -899,8 +899,12 @@
                                     </Grid>
 
                                     <Grid Margin="2,8,0,0">
-                                        <TextBlock x:Name="AfkListSummaryText" Text="将保留 4 个核心插件 + 0 个额外插件" FontSize="11.5" Foreground="#89A0C4" VerticalAlignment="Center" />
-                                        <TextBlock x:Name="AfkListLockHintText" HorizontalAlignment="Right" Text="A 游精简运行中：关闭总开关还原后即可修改保留列表" FontSize="11" Foreground="#F5C36A" VerticalAlignment="Center" Visibility="Collapsed" />
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" x:Name="AfkListSummaryText" Text="将保留 4 个核心插件 + 0 个额外插件" FontSize="11.5" Foreground="#89A0C4" VerticalAlignment="Center" Margin="0,0,12,0" TextWrapping="Wrap" />
+                                        <TextBlock Grid.Column="1" x:Name="AfkListLockHintText" Text="A 游精简运行中：关闭总开关还原后即可修改保留列表" FontSize="11" Foreground="#F5C36A" VerticalAlignment="Center" Visibility="Collapsed" />
                                     </Grid>
                                 </StackPanel>
                             </Border>
@@ -998,14 +1002,18 @@
                                                         </Grid.RowDefinitions>
 
                                                         <Grid Grid.Row="0">
-                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
                                                                 <Border Background="{Binding TypeBadgeBg}" CornerRadius="5" Padding="7,2" Margin="0,0,9,0">
                                                                     <TextBlock Text="{Binding TypeLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="{Binding TypeBadgeFg}" />
                                                                 </Border>
                                                                 <TextBlock Text="{Binding AddressText}" FontSize="14" FontWeight="SemiBold" Foreground="#F2F6FD" VerticalAlignment="Center" />
                                                                 <TextBlock Text="{Binding CharacterText}" FontSize="11.5" Foreground="#7A88A1" Margin="10,0,0,0" VerticalAlignment="Center" />
                                                             </StackPanel>
-                                                            <Border HorizontalAlignment="Right" Background="{Binding StatusBadgeBg}" CornerRadius="6" Padding="8,2" VerticalAlignment="Center">
+                                                            <Border Grid.Column="1" Background="{Binding StatusBadgeBg}" CornerRadius="6" Padding="8,2" VerticalAlignment="Center">
                                                                 <TextBlock Text="{Binding RemainingBadgeText}" FontSize="11" FontWeight="Bold" Foreground="{Binding StatusBadgeFg}" />
                                                             </Border>
                                                         </Grid>
@@ -1018,8 +1026,12 @@
                                                         </Grid>
 
                                                         <Grid Grid.Row="2">
-                                                            <TextBlock Text="{Binding DetailText}" FontSize="11.5" Foreground="#8896B0" TextWrapping="Wrap" />
-                                                            <TextBlock HorizontalAlignment="Right" Text="{Binding SourceTagText}" FontSize="11" Foreground="#6D7B95" />
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Grid.Column="0" Text="{Binding DetailText}" FontSize="11.5" Foreground="#8896B0" TextWrapping="Wrap" Margin="0,0,16,0" />
+                                                            <TextBlock Grid.Column="1" Text="{Binding SourceTagText}" FontSize="11" Foreground="#6D7B95" VerticalAlignment="Top" />
                                                         </Grid>
                                                     </Grid>
                                                 </Border>
@@ -1038,18 +1050,26 @@
                                 <StackPanel>
                                     <TextBlock Text="模块 A · 桌面端离线防拆提醒设置" FontSize="13.5" FontWeight="SemiBold" Foreground="#EFF4FC" Margin="0,0,0,12" />
                                     <Grid Margin="0,0,0,12">
-                                        <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                             <TextBlock Text="启用桌面右下角房屋防拆提醒" FontSize="13" Foreground="#E4EBF7" />
                                             <TextBlock Text="未开游戏时，若任意个人房/部队房剩余天数低于阈值或捕获官方拆房预警，每天至多温和弹窗提醒一次（不抢焦点）" FontSize="11.5" Foreground="#7A87A0" Margin="0,2,0,0" TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <CheckBox x:Name="EnableDesktopHousingReminderCheck" HorizontalAlignment="Right" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
+                                        <CheckBox Grid.Column="1" x:Name="EnableDesktopHousingReminderCheck" VerticalAlignment="Center" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
                                     </Grid>
                                     <Grid>
-                                        <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                             <TextBlock Text="提前预警天数（天）" FontSize="13" Foreground="#E4EBF7" />
                                             <TextBlock Text="剩余天数小于等于该值时触发预警与侧边栏橙点提示（默认 20 天，对应满 25 天未进屋，早于官方 30 天短信）" FontSize="11.5" Foreground="#7A87A0" Margin="0,2,0,0" TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <TextBox x:Name="DesktopHousingWarnDaysBox" HorizontalAlignment="Right" Width="90" Text="20" LostFocus="AutoSaveToggle_Changed" />
+                                        <TextBox Grid.Column="1" x:Name="DesktopHousingWarnDaysBox" VerticalAlignment="Center" Width="90" Text="20" LostFocus="AutoSaveToggle_Changed" />
                                     </Grid>
                                 </StackPanel>
                             </Border>
@@ -1118,21 +1138,29 @@
                             <Border Style="{StaticResource SettingCard}">
                                 <StackPanel>
                                     <Grid Margin="0,0,0,14">
-                                        <StackPanel Margin="0,0,16,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                             <TextBlock Text="软件自带右下角弹窗提醒" FontSize="14.5" FontWeight="SemiBold" Foreground="#F2F6FC" />
                                             <TextBlock Text="未运行 FF14 时由本软件直接绘制浮窗，不走 Windows 系统通知、绝不抢焦点打断别的游戏" FontSize="12" Foreground="#7B88A1" Margin="0,3,0,0" TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <CheckBox x:Name="EnablePopupCheck" HorizontalAlignment="Right" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
+                                        <CheckBox Grid.Column="1" x:Name="EnablePopupCheck" VerticalAlignment="Center" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
                                     </Grid>
 
                                     <Border Height="1" Background="#242C3E" Margin="0,0,0,14" />
 
                                     <Grid>
-                                        <StackPanel Margin="0,0,16,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                             <TextBlock Text="软件独立轻柔提示音" FontSize="14.5" FontWeight="SemiBold" Foreground="#F2F6FC" />
                                             <TextBlock Text="弹窗出现时播放独立风铃音效，不受 Windows 系统提示静音影响；关闭后则完全静音弹出" FontSize="12" Foreground="#7B88A1" Margin="0,3,0,0" TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <CheckBox x:Name="EnableSoundCheck" HorizontalAlignment="Right" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
+                                        <CheckBox Grid.Column="1" x:Name="EnableSoundCheck" VerticalAlignment="Center" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
                                     </Grid>
                                 </StackPanel>
                             </Border>
@@ -1140,11 +1168,15 @@
                             <Border Style="{StaticResource SettingCard}">
                                 <StackPanel>
                                     <Grid Margin="0,0,0,14">
-                                        <StackPanel Margin="0,0,16,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                             <TextBlock Text="超时未操作自动冷启动收艇" FontSize="14.5" FontWeight="SemiBold" Foreground="#F2F6FC" />
                                             <TextBlock Text="归航弹窗出现后若超过设定分钟数未点击任何按钮，自动拉起 FF14 完成收艇并关闭" FontSize="12" Foreground="#7B88A1" Margin="0,3,0,0" TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <CheckBox x:Name="AutoLaunchCheck" HorizontalAlignment="Right" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
+                                        <CheckBox Grid.Column="1" x:Name="AutoLaunchCheck" VerticalAlignment="Center" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
                                     </Grid>
 
                                     <Grid>
@@ -1232,21 +1264,29 @@
                             <Border Style="{StaticResource SettingCard}">
                                 <StackPanel>
                                     <Grid Margin="0,0,0,14">
-                                        <StackPanel Margin="0,0,16,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                             <TextBlock Text="显示右下角系统托盘图标" FontSize="14.5" FontWeight="SemiBold" Foreground="#F2F6FC" />
                                             <TextBlock Text="初期开启方便右键操作；后期可随时关闭进入纯隐身后台模式（再次双击桌面图标可随时唤出本窗口）" FontSize="12" Foreground="#7B88A1" Margin="0,3,0,0" TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <CheckBox x:Name="ShowTrayCheck" HorizontalAlignment="Right" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
+                                        <CheckBox Grid.Column="1" x:Name="ShowTrayCheck" VerticalAlignment="Center" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
                                     </Grid>
 
                                     <Border Height="1" Background="#242C3E" Margin="0,0,0,14" />
 
                                     <Grid>
-                                        <StackPanel Margin="0,0,16,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                             <TextBlock Text="开机自动静默启动" FontSize="14.5" FontWeight="SemiBold" Foreground="#F2F6FC" />
-                                            <TextBlock Text="随 Windows 登录自动在后台启动监控，不弹出主窗口" FontSize="12" Foreground="#7B88A1" Margin="0,3,0,0" />
+                                            <TextBlock Text="随 Windows 登录自动在后台启动监控，不弹出主窗口" FontSize="12" Foreground="#7B88A1" Margin="0,3,0,0" TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <CheckBox x:Name="StartWithWindowsCheck" HorizontalAlignment="Right" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
+                                        <CheckBox Grid.Column="1" x:Name="StartWithWindowsCheck" VerticalAlignment="Center" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
                                     </Grid>
                                 </StackPanel>
                             </Border>
@@ -1255,11 +1295,15 @@
                             <Border Style="{StaticResource SettingCard}">
                                 <StackPanel>
                                     <Grid Margin="0,0,0,14">
-                                        <StackPanel Margin="0,0,16,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
                                             <TextBlock Text="自动检查桌面端更新" FontSize="14.5" FontWeight="SemiBold" Foreground="#F2F6FC" />
                                             <TextBlock Text="启动后及每 12 小时静默检查 GitHub Releases 新版本；关闭后不主动联网检查，仅在点击下方按钮时手动检查" FontSize="12" Foreground="#7B88A1" Margin="0,3,0,0" TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <CheckBox x:Name="AutoCheckUpdateCheck" HorizontalAlignment="Right" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
+                                        <CheckBox Grid.Column="1" x:Name="AutoCheckUpdateCheck" VerticalAlignment="Center" Style="{StaticResource ToggleSwitch}" Checked="AutoSaveToggle_Changed" Unchecked="AutoSaveToggle_Changed" />
                                     </Grid>
 
                                     <Border Height="1" Background="#242C3E" Margin="0,0,0,14" />

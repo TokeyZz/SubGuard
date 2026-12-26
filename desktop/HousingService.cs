@@ -20,6 +20,7 @@ public sealed class HousingEstateItem
     public string CharacterDisplay { get; init; } = string.Empty;
     public string EstateKey { get; init; } = string.Empty;
     public string EstateType { get; init; } = "Personal";
+    public ushort TerritoryId { get; init; }
     public string DistrictName { get; init; } = string.Empty;
     public int Ward { get; init; }
     public int Plot { get; init; }
@@ -42,6 +43,8 @@ public sealed class HousingEstateItem
     {
         get
         {
+            if (TerritoryId == ushort.MaxValue || Ward > 60 || Plot > 60)
+                return "待回本服刷新地址";
             var dist = string.IsNullOrWhiteSpace(DistrictName) ? "住宅区" : DistrictName;
             return Ward > 0 && Plot > 0 ? $"{dist} {Ward}区{Plot}号" : dist;
         }
@@ -170,6 +173,7 @@ public static class HousingDataReader
                             CharacterDisplay = display,
                             EstateKey = e.TryGetProperty("EstateKey", out var kEl) ? (kEl.GetString() ?? string.Empty) : string.Empty,
                             EstateType = estateType,
+                            TerritoryId = e.TryGetProperty("TerritoryId", out var tidEl) && tidEl.TryGetUInt16(out var tid) ? tid : (ushort)0,
                             DistrictName = e.TryGetProperty("DistrictName", out var dEl) ? (dEl.GetString() ?? string.Empty) : string.Empty,
                             Ward = e.TryGetProperty("Ward", out var wdEl) && wdEl.TryGetInt32(out var wd) ? wd : 0,
                             Plot = e.TryGetProperty("Plot", out var plEl) && plEl.TryGetInt32(out var pl) ? pl : 0,

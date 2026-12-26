@@ -65,6 +65,8 @@ public sealed class EstateRecord
     {
         get
         {
+            if (!HousingMonitor.IsValidEstateAddress(HouseIdRaw, TerritoryId, Ward, Plot))
+                return "待回本服刷新地址";
             var dist = string.IsNullOrWhiteSpace(DistrictName) ? $"住宅区#{TerritoryId}" : DistrictName;
             if (Ward > 0 && Plot > 0)
                 return $"{dist} {Ward}区{Plot}号";
@@ -291,6 +293,33 @@ public sealed class HousingMonitor : IDisposable
         }
     }
 
+    public static bool IsValidEstateAddress(ulong rawId, ushort territoryId, int ward, int plot)
+    {
+        return rawId != 0
+            && rawId != ulong.MaxValue
+            && territoryId != 0
+            && territoryId != ushort.MaxValue
+            && ward is >= 1 and <= 60
+            && plot is >= 1 and <= 60;
+    }
+
+    private static bool IsValidHouseId(HouseId hid)
+    {
+        if (hid.Id == 0 || hid.Id == ulong.MaxValue || hid.IsApartment)
+            return false;
+        return IsValidEstateAddress(hid.Id, hid.TerritoryTypeId, hid.WardIndex + 1, hid.PlotIndex + 1);
+    }
+
+    public bool IsOnHomeWorld()
+    {
+        if (!plugin.ClientState.IsLoggedIn || !plugin.PlayerState.IsLoaded)
+            return false;
+
+        var homeId = plugin.PlayerState.HomeWorld.RowId;
+        var curId = plugin.PlayerState.CurrentWorld.RowId;
+        return homeId != 0 && curId != 0 && homeId == curId;
+    }
+
     public unsafe bool HasCurrentCharacterPersonalEstate() => HasCurrentCharacterEstate("Personal");
 
     public unsafe bool HasCurrentCharacterEstate(string estateType)
@@ -298,15 +327,18 @@ public sealed class HousingMonitor : IDisposable
         if (!plugin.ClientState.IsLoggedIn || !plugin.PlayerState.IsLoaded)
             return false;
 
-        try
+        if (IsOnHomeWorld())
         {
-            var type = estateType.Equals("FreeCompany", StringComparison.OrdinalIgnoreCase)
-                ? EstateType.FreeCompanyEstate
-                : EstateType.PersonalEstate;
-            if (HousingManager.GetOwnedHouseId(type, 0).Id != 0)
-                return true;
+            try
+            {
+                var type = estateType.Equals("FreeCompany", StringComparison.OrdinalIgnoreCase)
+                    ? EstateType.FreeCompanyEstate
+                    : EstateType.PersonalEstate;
+                if (IsValidHouseId(HousingManager.GetOwnedHouseId(type)))
+                    return true;
+            }
+            catch { }
         }
-        catch { }
 
         return GetCurrentCharacterEstate(estateType) != null;
     }
@@ -325,7 +357,7 @@ public sealed class HousingMonitor : IDisposable
 
     public unsafe bool IsInsideOwnEstate(string estateType)
     {
-        if (!plugin.ClientState.IsLoggedIn || !plugin.PlayerState.IsLoaded)
+        if (!IsOnHomeWorld())
             return false;
 
         try
@@ -335,19 +367,30 @@ public sealed class HousingMonitor : IDisposable
                 return false;
 
             var isFc = estateType.Equals("FreeCompany", StringComparison.OrdinalIgnoreCase);
+            var ownedId = HousingManager.GetOwnedHouseId(
+                isFc ? EstateType.FreeCompanyEstate : EstateType.PersonalEstate);
+
             if (isFc && hm->IsInWorkshop())
-                return true;
+            {
+                if (!IsValidHouseId(ownedId))
+                    return GetCurrentCharacterEstate("FreeCompany") != null;
+
+                var wsCurId = hm->GetCurrentIndoorHouseId();
+                if (!IsValidHouseId(wsCurId))
+                    wsCurId = hm->GetCurrentHouseId();
+
+                // 若工坊内能读到有效 HouseId 则校验确为本部队房屋；读不到则回退认定为本服部队工坊
+                return !IsValidHouseId(wsCurId) || MatchesHouse(wsCurId, ownedId, hm);
+            }
 
             if (!hm->IsInside() || hm->IsInWorkshop())
                 return false;
 
-            var ownedId = HousingManager.GetOwnedHouseId(
-                isFc ? EstateType.FreeCompanyEstate : EstateType.PersonalEstate, 0);
-            if (ownedId.Id == 0)
+            if (!IsValidHouseId(ownedId))
                 return false;
 
             var curId = hm->GetCurrentIndoorHouseId();
-            if (curId.Id == 0)
+            if (!IsValidHouseId(curId))
                 curId = hm->GetCurrentHouseId();
 
             return MatchesHouse(curId, ownedId, hm);
@@ -362,7 +405,7 @@ public sealed class HousingMonitor : IDisposable
 
     public unsafe bool IsInOwnEstateDistrictOutside(string estateType)
     {
-        if (!plugin.ClientState.IsLoggedIn || !plugin.PlayerState.IsLoaded)
+        if (!IsOnHomeWorld())
             return false;
 
         try
@@ -373,8 +416,8 @@ public sealed class HousingMonitor : IDisposable
 
             var isFc = estateType.Equals("FreeCompany", StringComparison.OrdinalIgnoreCase);
             var ownedId = HousingManager.GetOwnedHouseId(
-                isFc ? EstateType.FreeCompanyEstate : EstateType.PersonalEstate, 0);
-            if (ownedId.Id == 0)
+                isFc ? EstateType.FreeCompanyEstate : EstateType.PersonalEstate);
+            if (!IsValidHouseId(ownedId))
                 return false;
 
             return plugin.ClientState.TerritoryType == ownedId.TerritoryTypeId;
@@ -584,6 +627,10 @@ public sealed class HousingMonitor : IDisposable
     {
         try
         {
+            // 跨服/跨大区旅行期间 GetOwnedHouseId 会返回无效哨兵值 0xFFFFFFFFFFFFFFFF，直接跳过以免污染母服房产数据
+            if (!IsOnHomeWorld())
+                return;
+
             var hm = HousingManager.Instance();
             if (hm == null)
                 return;
@@ -597,16 +644,18 @@ public sealed class HousingMonitor : IDisposable
 
             void TryAdd(string key, string type, HouseId hid)
             {
-                if (hid.Id == 0 || hid.IsApartment)
+                if (!IsValidHouseId(hid))
+                    return;
+                if (discovered.Any(d => d.Key == key))
                     return;
                 discovered.Add((key, type, hid.Id, hid.TerritoryTypeId, hid.WardIndex + 1, hid.PlotIndex + 1));
             }
 
-            TryAdd("Personal", "Personal", HousingManager.GetOwnedHouseId(EstateType.PersonalEstate, 0));
-            TryAdd("FreeCompany", "FreeCompany", HousingManager.GetOwnedHouseId(EstateType.FreeCompanyEstate, 0));
+            TryAdd("Personal", "Personal", HousingManager.GetOwnedHouseId(EstateType.PersonalEstate));
+            TryAdd("FreeCompany", "FreeCompany", HousingManager.GetOwnedHouseId(EstateType.FreeCompanyEstate));
 
-            // 兜底：若 GetOwnedHouseId 尚未同步（如刚跨服/刚登录），尝试从 Telepo 传送列表中补充个人/部队房
-            if (discovered.Count == 0)
+            // 兜底：若 GetOwnedHouseId 尚未同步完整，尝试从 Telepo 传送列表中补全缺失的个人/部队房
+            if (discovered.Count < 2)
             {
                 try
                 {
@@ -615,11 +664,11 @@ public sealed class HousingMonitor : IDisposable
                     {
                         foreach (var info in tp->TeleportList)
                         {
-                            if (info.IsApartment || info.HouseId.Id == 0)
+                            if (!IsValidHouseId(info.HouseId))
                                 continue;
-                            if (info.EstateType == EstateType.PersonalEstate && discovered.All(d => d.Key != "Personal"))
+                            if (info.EstateType == EstateType.PersonalEstate)
                                 TryAdd("Personal", "Personal", info.HouseId);
-                            else if (info.EstateType == EstateType.FreeCompanyEstate && discovered.All(d => d.Key != "FreeCompany"))
+                            else if (info.EstateType == EstateType.FreeCompanyEstate)
                                 TryAdd("FreeCompany", "FreeCompany", info.HouseId);
                         }
                     }
@@ -671,8 +720,11 @@ public sealed class HousingMonitor : IDisposable
                 }
                 else
                 {
-                    // 如果换了房子（搬家/重新买房），重置旧的倒计时
-                    var movedHouse = existing.TerritoryId != 0
+                    // 仅当旧记录本身是合法房产地址且确实变更为新地址时，才视为搬家并重置旧倒计时；
+                    // 若旧记录是历史版本写入的无效哨兵地址（如 65535 / 64区128号），只修复地址不清空既有打卡记录。
+                    var existingWasValid = IsValidEstateAddress(
+                        existing.HouseIdRaw, existing.TerritoryId, existing.Ward, existing.Plot);
+                    var movedHouse = existingWasValid
                         && (existing.TerritoryId != item.TerritoryId || existing.Ward != item.Ward || existing.Plot != item.Plot);
                     if (movedHouse)
                     {
@@ -697,7 +749,6 @@ public sealed class HousingMonitor : IDisposable
                 }
             }
 
-            // 注意：跨服/旅人状态下 GetOwnedHouseId 可能暂时返回 0，因此只有在本服且明确发现部分房产时不做盲删
             if (changed)
             {
                 ch.UpdatedAtUnix = nowUnix;
@@ -715,6 +766,13 @@ public sealed class HousingMonitor : IDisposable
     {
         try
         {
+            // 跨服期间不可能进入自己母服的个人房/部队房，防止误将外服他人房屋/工坊记为本服打卡
+            if (!IsOnHomeWorld())
+            {
+                lastInsideEstateKey = string.Empty;
+                return;
+            }
+
             var hm = HousingManager.Instance();
             if (hm == null)
                 return;
@@ -738,24 +796,32 @@ public sealed class HousingMonitor : IDisposable
             EstateRecord? matched = null;
             var source = "IndoorEnter";
 
+            var personalId = HousingManager.GetOwnedHouseId(EstateType.PersonalEstate);
+            var fcId = HousingManager.GetOwnedHouseId(EstateType.FreeCompanyEstate);
+
             if (isInWorkshop)
             {
-                // 进入部队工坊必然先经过部队房室内大厅，可直接认定部队房已打卡
-                matched = ch.Estates.FirstOrDefault(e => e.EstateType == "FreeCompany");
-                source = "WorkshopEnter";
+                // 进入部队工坊必然先经过部队房室内大厅；若能读到有效 HouseId 则额外核对确属本部队房屋
+                var wsCurId = hm->GetCurrentIndoorHouseId();
+                if (!IsValidHouseId(wsCurId))
+                    wsCurId = hm->GetCurrentHouseId();
+
+                var belongsToOwnFc = !IsValidHouseId(fcId) || !IsValidHouseId(wsCurId) || MatchesHouse(wsCurId, fcId, hm);
+                if (belongsToOwnFc)
+                {
+                    matched = ch.Estates.FirstOrDefault(e => e.EstateType == "FreeCompany");
+                    source = "WorkshopEnter";
+                }
             }
             else
             {
                 var curId = hm->GetCurrentIndoorHouseId();
-                if (curId.Id == 0)
+                if (!IsValidHouseId(curId))
                     curId = hm->GetCurrentHouseId();
 
-                var personalId = HousingManager.GetOwnedHouseId(EstateType.PersonalEstate, 0);
-                var fcId = HousingManager.GetOwnedHouseId(EstateType.FreeCompanyEstate, 0);
-
-                if (personalId.Id != 0 && MatchesHouse(curId, personalId, hm))
+                if (IsValidHouseId(personalId) && MatchesHouse(curId, personalId, hm))
                     matched = ch.Estates.FirstOrDefault(e => e.EstateKey == "Personal");
-                else if (fcId.Id != 0 && MatchesHouse(curId, fcId, hm))
+                else if (IsValidHouseId(fcId) && MatchesHouse(curId, fcId, hm))
                     matched = ch.Estates.FirstOrDefault(e => e.EstateKey == "FreeCompany");
             }
 
@@ -797,15 +863,14 @@ public sealed class HousingMonitor : IDisposable
 
     private unsafe static bool MatchesHouse(HouseId current, HouseId owned, HousingManager* hm)
     {
-        if (owned.Id == 0)
+        if (!IsValidHouseId(owned))
             return false;
 
-        if (current.Id != 0)
+        if (IsValidHouseId(current))
         {
             if (current.Id == owned.Id)
                 return true;
-            if (current.TerritoryTypeId != 0
-                && current.TerritoryTypeId == owned.TerritoryTypeId
+            if (current.TerritoryTypeId == owned.TerritoryTypeId
                 && current.WardIndex == owned.WardIndex
                 && current.PlotIndex == owned.PlotIndex)
                 return true;
@@ -816,6 +881,7 @@ public sealed class HousingMonitor : IDisposable
         var ward = hm->GetCurrentWard();
         var plot = hm->GetCurrentPlot();
         return origTerr != 0
+            && origTerr != ushort.MaxValue
             && origTerr == owned.TerritoryTypeId
             && ward >= 0 && ward == owned.WardIndex
             && plot >= 0 && plot == owned.PlotIndex;

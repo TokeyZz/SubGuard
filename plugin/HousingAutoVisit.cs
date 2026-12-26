@@ -84,7 +84,7 @@ public sealed class HousingAutoVisit
         if (IsBusy)
             return false;
 
-        if (!plugin.ClientState.IsLoggedIn || !plugin.PlayerState.IsLoaded)
+        if (!plugin.ClientState.IsLoggedIn || !plugin.PlayerState.IsLoaded || !plugin.Housing.IsOnHomeWorld())
             return false;
 
         if (!plugin.IsPluginLoaded("Lifestream"))

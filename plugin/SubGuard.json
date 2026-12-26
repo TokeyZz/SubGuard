@@ -4,7 +4,7 @@
   "Punchline": "潜水艇全自动托管 + 收益走势统计 + 房屋防拆保房 + 桌面端冷启动",
   "Description": "FF14 国服部队潜水艇全自动托管与房屋防拆管家，可配合桌面端 SubGuardManager.exe 实现全天候无人值守运行。\n\n• 潜水艇托管：归航常驻提醒（副本自动暂隐），一键或超时联动 Lifestream + AutoRetainer 收艇、修艇与自动确认买油。\n• 收益走势统计：自动记录产物折算金币（NPC 卖店 + Universalis 板子价），按次绘制走势曲线并标记他人/外部已收。\n• 房屋防拆保房：监控个人房/部队房 45 天倒计时与官方 30 天预警，支持一键进屋校准与冷启动顺路保房。\n• 桌面端联动：离线低占用弹窗提醒、超时自动冷启动收艇，并支持「一键 A 游精简模式」。\n\n命令：/sg 打开面板  |  /sg collect 收艇  |  /sg calibrate 校准房屋  |  /sg stop 急停",
   "InternalName": "SubGuard",
-  "AssemblyVersion": "1.6.6.0",
+  "AssemblyVersion": "1.6.7.0",
   "ApplicableVersion": "any",
   "DalamudApiLevel": 15,
   "RepoUrl": "https://github.com/TokeyZz/SubGuard",

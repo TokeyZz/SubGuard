@@ -60,6 +60,9 @@ public sealed class Plugin : IDalamudPlugin
     private long cachedReadySubsSecond = -1;
     private long stateRevision = 1;
     private long cachedReadySubsRevision = -1;
+    private List<ReadySubInfo> cachedAlertReadySubs = [];
+    private long cachedAlertReadySubsSecond = -1;
+    private long cachedAlertReadySubsRevision = -1;
     private (bool Exists, DateTime WriteUtc, long Length) lastArConfigStamp;
 
     private readonly ICallGateSubscriber<bool>? lifestreamIsBusy;
@@ -409,15 +412,80 @@ public sealed class Plugin : IDalamudPlugin
         return list;
     }
 
+    /// <summary>
+    /// 仅返回「该角色当前所有已出航潜水艇均已全部返航」的艇列表，用于弹窗提醒与超时自动收艇倒计时。
+    /// 若同一角色仍有任意 1 艘艇在航行中（ReturnTime > now），则暂不提示，等待该角色全部返航后一并提醒。
+    /// </summary>
+    internal List<ReadySubInfo> GetAlertReadySubmarines(bool forceRecompute = false)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var rev = Volatile.Read(ref stateRevision);
+        if (!forceRecompute && cachedAlertReadySubsSecond == now && cachedAlertReadySubsRevision == rev)
+            return cachedAlertReadySubs;
+
+        var currentCid = PlayerState.IsLoaded ? PlayerState.ContentId.ToString() : string.Empty;
+        var list = new List<ReadySubInfo>(4);
+
+        foreach (var (charKey, ch) in StateStore.Characters)
+        {
+            var hasSailing = false;
+            var charReadyCount = 0;
+            foreach (var sub in ch.Submarines)
+            {
+                if (sub.ReturnTime > now)
+                {
+                    hasSailing = true;
+                    break;
+                }
+                if (sub.ReturnTime > 0)
+                    charReadyCount++;
+            }
+
+            if (hasSailing || charReadyCount == 0)
+                continue;
+
+            foreach (var sub in ch.Submarines)
+            {
+                if (sub.ReturnTime > 0 && sub.ReturnTime <= now)
+                {
+                    list.Add(new ReadySubInfo
+                    {
+                        CharacterKey = charKey,
+                        CharacterName = string.IsNullOrWhiteSpace(ch.Name) ? charKey : ch.Name,
+                        WorldName = ch.WorldName,
+                        Slot = sub.Slot,
+                        SubmarineName = string.IsNullOrWhiteSpace(sub.Name) ? $"潜水艇 #{sub.Slot + 1}" : sub.Name,
+                        ReturnTime = sub.ReturnTime,
+                        IsCurrentCharacter = !string.IsNullOrEmpty(currentCid) && charKey == currentCid
+                    });
+                }
+            }
+        }
+
+        if (list.Count > 1)
+        {
+            list.Sort((a, b) =>
+            {
+                var c = b.IsCurrentCharacter.CompareTo(a.IsCurrentCharacter);
+                return c != 0 ? c : a.ReturnTime.CompareTo(b.ReturnTime);
+            });
+        }
+
+        cachedAlertReadySubs = list;
+        cachedAlertReadySubsSecond = now;
+        cachedAlertReadySubsRevision = rev;
+        return list;
+    }
+
     internal bool ShouldShowAlertPopup(out List<ReadySubInfo> readySubs)
     {
-        readySubs = GetReadySubmarines();
+        readySubs = GetAlertReadySubmarines();
 
         if (IsTestAlertActive)
         {
             if (readySubs.Count == 0)
             {
-                readySubs.Add(new ReadySubInfo
+                readySubs = [new ReadySubInfo
                 {
                     CharacterKey = "test",
                     CharacterName = PlayerState.IsLoaded ? PlayerState.CharacterName : "当前角色",
@@ -426,7 +494,7 @@ public sealed class Plugin : IDalamudPlugin
                     SubmarineName = "测试1号艇（示例）",
                     ReturnTime = (uint)Math.Max(1, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 180),
                     IsCurrentCharacter = true
-                });
+                }];
             }
             return true;
         }
@@ -488,7 +556,7 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
 
-        var readySubs = GetReadySubmarines();
+        var readySubs = GetAlertReadySubmarines();
         dismissedSignature = BuildSignature(readySubs);
         snoozeUntilUnix = 0;
         alertCountdownStartUnix = 0;
@@ -710,7 +778,7 @@ public sealed class Plugin : IDalamudPlugin
         if (!Config.EnableInGamePopup || !ClientState.IsLoggedIn || !PlayerState.IsLoaded || Stage != AutoCollectStage.Idle)
             return;
 
-        var readySubs = GetReadySubmarines();
+        var readySubs = GetAlertReadySubmarines();
         if (readySubs.Count == 0)
         {
             alertCountdownStartUnix = 0;

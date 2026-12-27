@@ -107,8 +107,8 @@ public sealed class UiWindows
         if (ImGui.Begin("潜水艇归航提醒###SubGuardAlertPopup", flags))
         {
             var title = plugin.IsTestAlertActive
-                ? $"[测试预览] 有 {readySubs.Count} 艘潜水艇已归航！"
-                : $"有 {readySubs.Count} 艘潜水艇已归航！";
+                ? $"[测试预览] 全部 {readySubs.Count} 艘潜水艇已归航！"
+                : $"全部 {readySubs.Count} 艘潜水艇已归航！";
 
             ImGui.TextColored(ColGold, title);
             ImGui.Spacing();
@@ -344,11 +344,12 @@ public sealed class UiWindows
         ImGui.Separator();
         ImGui.Spacing();
 
+        var alertReadyCount = plugin.GetAlertReadySubmarines().Count;
         var readyCount = plugin.GetReadySubmarines().Count;
         var housingWarns = plugin.Housing.GetWarningEstates();
         var healthIssues = plugin.GetHealthReport().IssueCount;
 
-        DrawNavItem(NavPage.Overview, "舰队概览", readyCount > 0 ? ColGreen : null);
+        DrawNavItem(NavPage.Overview, "舰队概览", alertReadyCount > 0 ? ColGreen : (readyCount > 0 ? ColAmber : null));
         DrawNavItem(NavPage.Housing, "房屋保房", housingWarns.Count > 0
             ? (housingWarns.Any(w => w.Level == HousingAlertLevel.Critical) ? ColRed : ColAmber)
             : null);
@@ -424,8 +425,11 @@ public sealed class UiWindows
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var readySubs = plugin.GetReadySubmarines();
+        var alertReadySubs = plugin.GetAlertReadySubmarines();
         var allSubs = plugin.StateStore.Characters.Values.SelectMany(c => c.Submarines).ToList();
-        var nextSub = allSubs.Where(s => s.ReturnTime > now).OrderBy(s => s.ReturnTime).FirstOrDefault();
+        var sailingSubs = allSubs.Where(s => s.ReturnTime > now).OrderBy(s => s.ReturnTime).ToList();
+        var nextSub = sailingSubs.FirstOrDefault();
+        var lastSub = sailingSubs.LastOrDefault();
         var isBusy = plugin.Stage != AutoCollectStage.Idle;
 
         // 1. Hero 顶部主状态与操作卡
@@ -441,11 +445,17 @@ public sealed class UiWindows
                 headlineCol = ColAmber;
                 subline = plugin.StageMessage;
             }
-            else if (readySubs.Count > 0)
+            else if (alertReadySubs.Count > 0)
             {
-                headline = $"有 {readySubs.Count} 艘潜水艇已归航，待收取";
+                headline = $"全部 {alertReadySubs.Count} 艘潜水艇已归航，待收取";
                 headlineCol = ColGreen;
                 subline = "点击下方「一键回去收艇」即可自动传送回部队工房完成收取、修理与重派";
+            }
+            else if (readySubs.Count > 0 && lastSub != null)
+            {
+                headline = $"已有 {readySubs.Count} 艘归航 · 等待其余 {sailingSubs.Count} 艘返航后提醒";
+                headlineCol = ColAmber;
+                subline = $"最晚归航：{lastSub.Name}（剩余 {FormatDuration(lastSub.ReturnTime - now)} · 预计 {DateTimeOffset.FromUnixTimeSeconds(lastSub.ReturnTime).ToLocalTime():MM-dd HH:mm}）；也可提前点下方手动收艇";
             }
             else if (allSubs.Count > 0)
             {
@@ -488,7 +498,7 @@ public sealed class UiWindows
             ImGui.SameLine();
             if (DrawColoredButton("测试归航弹窗", new Vector2(104f, 30f), ColSecBtn, ColSecHover, ColSecActive))
                 plugin.IsTestAlertActive = true;
-        }, ColCardBg, readySubs.Count > 0 ? ColGreenBorder : (isBusy ? ColAmberBorder : ColCardBorder));
+        }, ColCardBg, alertReadySubs.Count > 0 ? ColGreenBorder : ((isBusy || readySubs.Count > 0) ? ColAmberBorder : ColCardBorder));
 
         ImGui.Spacing();
 

@@ -600,9 +600,10 @@ public partial class MainWindow : Window
 
         var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var readySubs = latestSubs.Where(s => s.IsReady(nowUnix)).ToList();
-        // 仅在真正有艇归航（即将弹窗/冷启动）时才做严格进程快照，平时用零分配 FindWindow 即可
-        var gameRunning = SubDataReader.IsGameRunning(strictProcessCheck: readySubs.Count > 0);
-        UpdateTickFrequency(nowUnix, readySubs.Count > 0);
+        var alertReadySubs = SubDataReader.GetAlertReadySubmarines(latestSubs, nowUnix);
+        // 仅在真正全员归航（即将弹窗/冷启动）时才做严格进程快照，平时用零分配 FindWindow 即可
+        var gameRunning = SubDataReader.IsGameRunning(strictProcessCheck: alertReadySubs.Count > 0);
+        UpdateTickFrequency(nowUnix, alertReadySubs.Count > 0);
 
         // 刷新界面卡片与状态文字（原地更新避免每秒重建闪烁）
         if (IsVisible)
@@ -649,7 +650,9 @@ public partial class MainWindow : Window
 
             EmptySubsCard.Visibility = subCards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-            var nextReturn = latestSubs.Where(s => s.ReturnTime > nowUnix).OrderBy(s => s.ReturnTime).FirstOrDefault();
+            var sailingSubs = latestSubs.Where(s => s.ReturnTime > nowUnix).OrderBy(s => s.ReturnTime).ToList();
+            var nextReturn = sailingSubs.FirstOrDefault();
+            var lastReturn = sailingSubs.LastOrDefault();
             if (ColdStarter.IsRunning)
             {
                 HeroHeadline.Text = "正在自动冷启动收艇...";
@@ -657,14 +660,21 @@ public partial class MainWindow : Window
                 SidebarStatusDot.Fill = BrushWarnDot;
                 SidebarStatusTitle.Text = "冷启动执行中";
             }
-            else if (readySubs.Count > 0)
+            else if (alertReadySubs.Count > 0)
             {
-                HeroHeadline.Text = $"有 {readySubs.Count} 艘潜水艇已归航！";
+                HeroHeadline.Text = $"全部 {alertReadySubs.Count} 艘潜水艇已归航！";
                 HeroSubline.Text = gameRunning
                     ? "FF14 正在运行中，已交由游戏内 SubGuard 弹窗接管提醒"
                     : $"未开游戏状态：点击右侧【立即冷启动收艇】或等待 {config.AutoLaunchTimeoutMinutes} 分钟自动启动";
                 SidebarStatusDot.Fill = BrushWarnDot;
-                SidebarStatusTitle.Text = $"{readySubs.Count} 艘待收取";
+                SidebarStatusTitle.Text = $"{alertReadySubs.Count} 艘待收取";
+            }
+            else if (readySubs.Count > 0 && lastReturn != null)
+            {
+                HeroHeadline.Text = $"已有 {readySubs.Count} 艘归航 · 等待其余 {sailingSubs.Count} 艘返航后提醒";
+                HeroSubline.Text = $"最晚归航：{lastReturn.Name}（{lastReturn.GetStatusText(nowUnix)}，预计 {lastReturn.ReturnTimeText}）；也可点右侧手动收艇";
+                SidebarStatusDot.Fill = BrushSailingDot;
+                SidebarStatusTitle.Text = $"已归 {readySubs.Count}/{readySubs.Count + sailingSubs.Count} 艘";
             }
             else if (gameRunning)
             {
@@ -698,7 +708,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (readySubs.Count == 0)
+        if (alertReadySubs.Count == 0)
         {
             activeSignature = string.Empty;
             popupShownAtUnix = 0;
@@ -708,14 +718,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 有潜水艇归航时，潜水艇弹窗优先接管
+        // 全部潜水艇归航时，潜水艇弹窗优先接管
         if (isHousingPopup)
             isHousingPopup = false;
 
-        var sig = SubDataReader.BuildReadySignature(readySubs);
+        var sig = SubDataReader.BuildReadySignature(alertReadySubs);
         if (sig != activeSignature)
         {
-            // 若弹窗已在显示/倒计时中，只是第 2/3/4 艘艇陆续归航，则静默更新列表，不重复响风铃也不重置已开始的 30 分钟倒计时
+            // 若弹窗已在显示/倒计时中，只是另有其他角色舰队陆续全员归航，则静默更新列表，不重复响风铃也不重置倒计时
             var wasAlreadyCounting = popupShownAtUnix > 0
                 && !string.IsNullOrEmpty(activeSignature)
                 && activeSignature != dismissedSignature
@@ -751,15 +761,15 @@ public partial class MainWindow : Window
             if (config.EnableOfflinePopup)
             {
                 var pop = EnsurePopupWindow();
-                UpdatePopupVisuals(readySubs, nowUnix);
+                UpdatePopupVisuals(alertReadySubs, nowUnix);
                 pop.ShowWithAnimation();
                 if (config.EnablePopupSound)
                     SoundHelper.PlayGentleChime();
-                AppendLog($"检测到 {readySubs.Count} 艘潜水艇归航，已显示软件右下角提醒弹窗。");
+                AppendLog($"检测到全部 {alertReadySubs.Count} 艘潜水艇已归航，已显示软件右下角提醒弹窗。");
             }
             else
             {
-                AppendLog($"检测到 {readySubs.Count} 艘潜水艇归航（已关闭桌面弹窗，进入自动冷启动计时）。");
+                AppendLog($"检测到全部 {alertReadySubs.Count} 艘潜水艇已归航（已关闭桌面弹窗，进入自动冷启动计时）。");
             }
             return;
         }
@@ -767,7 +777,7 @@ public partial class MainWindow : Window
         if (config.EnableOfflinePopup)
         {
             var pop = EnsurePopupWindow();
-            UpdatePopupVisuals(readySubs, nowUnix);
+            UpdatePopupVisuals(alertReadySubs, nowUnix);
             if (!pop.IsVisible)
                 pop.ShowWithAnimation();
         }
@@ -792,7 +802,7 @@ public partial class MainWindow : Window
     private void UpdatePopupVisuals(List<SubViewItem> readySubs, long nowUnix)
     {
         var pop = EnsurePopupWindow();
-        var title = $"有 {readySubs.Count} 艘潜水艇已归航！";
+        var title = $"全部 {readySubs.Count} 艘潜水艇已归航！";
         var lines = readySubs.Take(6).Select(s => $"• {s.Name} ({s.CharacterDisplay})  ·  已归航 {SubViewItem.FormatDuration(Math.Max(0, nowUnix - s.ReturnTime))}");
         var body = string.Join("\n", lines);
         if (readySubs.Count > 6)

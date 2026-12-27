@@ -230,6 +230,35 @@ public static class SubDataReader
         }
     }
 
+    /// <summary>
+    /// 仅返回「该角色当前所有已出航潜水艇均已全部返航」的艇列表，用于离线弹窗与自动冷启动触发。
+    /// 若同一角色仍有任意 1 艘艇在航行中（ReturnTime > nowUnix），则暂不提示，等待该角色全部返航后一并提醒。
+    /// </summary>
+    public static List<SubViewItem> GetAlertReadySubmarines(IEnumerable<SubViewItem> allSubs, long nowUnix)
+    {
+        var result = new List<SubViewItem>();
+        foreach (var group in allSubs.GroupBy(s => s.CharacterKey, StringComparer.Ordinal))
+        {
+            var hasSailing = false;
+            var readyInGroup = new List<SubViewItem>();
+            foreach (var s in group)
+            {
+                if (s.ReturnTime > nowUnix)
+                {
+                    hasSailing = true;
+                    break;
+                }
+                if (s.IsReady(nowUnix))
+                    readyInGroup.Add(s);
+            }
+
+            if (!hasSailing && readyInGroup.Count > 0)
+                result.AddRange(readyInGroup);
+        }
+
+        return result;
+    }
+
     public static string BuildReadySignature(IEnumerable<SubViewItem> readySubs)
     {
         return string.Join("|", readySubs

@@ -90,6 +90,9 @@ public sealed class Plugin : IDalamudPlugin
     private DateTime? idleSinceUtc;
     private DateTime? coldStartArIdleSinceUtc;
     private DateTime? pendingTitleScreenExitUtc;
+    private DateTime lastMultiModeRecoverUtc = DateTime.MinValue;
+    private int multiModeRecoverAttempts;
+    private bool coldStartWorkshopFallbackSent;
     private HashSet<string> expectedSubKeys = new(StringComparer.Ordinal);
 
     // Polling timers
@@ -603,6 +606,9 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         currentRunIsColdStart = isColdStart;
+        lastMultiModeRecoverUtc = DateTime.MinValue;
+        multiModeRecoverAttempts = 0;
+        coldStartWorkshopFallbackSent = false;
         expectedSubKeys = GetReadySubmarines()
             .Select(s => $"{s.CharacterKey}:{s.Slot}:{s.ReturnTime}")
             .ToHashSet(StringComparer.Ordinal);
@@ -629,6 +635,9 @@ public sealed class Plugin : IDalamudPlugin
         idleSinceUtc = null;
         coldStartArIdleSinceUtc = null;
         pendingTitleScreenExitUtc = null;
+        lastMultiModeRecoverUtc = DateTime.MinValue;
+        multiModeRecoverAttempts = 0;
+        coldStartWorkshopFallbackSent = false;
         expectedSubKeys.Clear();
         ClearColdStartFlag();
 
@@ -919,6 +928,9 @@ public sealed class Plugin : IDalamudPlugin
 
                     coldStartHandledThisSession = true;
                     currentRunIsColdStart = true;
+                    lastMultiModeRecoverUtc = DateTime.MinValue;
+                    multiModeRecoverAttempts = 0;
+                    coldStartWorkshopFallbackSent = false;
                     Stage = AutoCollectStage.RunningAutoRetainer;
                     StageMessage = "冷启动模式（插件热更新后已自动接管）：等待收艇完成并自动退出...";
                     var startedUtc = DateTimeOffset.FromUnixTimeSeconds(startedUnix).UtcDateTime;
@@ -980,6 +992,9 @@ public sealed class Plugin : IDalamudPlugin
                 MarkColdStartFlagActive(new DateTimeOffset(nowUtc).ToUnixTimeSeconds());
                 coldStartHandledThisSession = true;
                 currentRunIsColdStart = true;
+                lastMultiModeRecoverUtc = DateTime.MinValue;
+                multiModeRecoverAttempts = 0;
+                coldStartWorkshopFallbackSent = false;
                 Stage = AutoCollectStage.RunningAutoRetainer;
                 StageMessage = "冷启动模式：已触发 AutoRetainer 自动选角与收艇...";
                 stageStartedUtc = nowUtc;
@@ -1114,7 +1129,44 @@ public sealed class Plugin : IDalamudPlugin
                 var targetStillReady = currentRunIsColdStart
                     ? stillReady.Count > 0
                     : stillReady.Any(s => s.IsCurrentCharacter);
+
+                // 防护 1：冷启动期间若 AutoRetainer 正在被卫月热更新卸载/重载，绝不计入空闲退出超时
+                if (currentRunIsColdStart && Config.UseAutoRetainer && targetStillReady && !IsAutoRetainerReadyForColdStart())
+                {
+                    coldStartArIdleSinceUtc = null;
+                    idleSinceUtc = null;
+                    StageMessage = "冷启动模式：检测到 AutoRetainer 正在热更新重载，等待就绪后自动恢复收艇...";
+                    break;
+                }
+
                 var arAndLsIdle = !IsAutoRetainerBusy() && !IsLifestreamBusy();
+
+                // 防护 2：AutoRetainer 热更新重载后默认 MultiMode=false，检测到后自动重新拉起并重置空闲计时
+                if (currentRunIsColdStart
+                    && Config.UseAutoRetainer
+                    && targetStillReady
+                    && arAndLsIdle
+                    && !Condition[ConditionFlag.BetweenAreas]
+                    && !GetAutoRetainerMultiModeEnabled()
+                    && multiModeRecoverAttempts < 5
+                    && (nowUtc - lastMultiModeRecoverUtc).TotalSeconds >= 4.0)
+                {
+                    lastMultiModeRecoverUtc = nowUtc;
+                    multiModeRecoverAttempts++;
+                    coldStartArIdleSinceUtc = null;
+                    idleSinceUtc = null;
+
+                    CommandManager.ProcessCommand("/ays m e");
+                    if (!GetAutoRetainerMultiModeEnabled())
+                    {
+                        try { autoRetainerEnableMultiMode?.InvokeAction(); } catch { }
+                    }
+
+                    StageMessage = $"冷启动模式：检测到 AutoRetainer 重载，已重新拉起 MultiMode（第 {multiModeRecoverAttempts} 次）...";
+                    Log.Warning("[SubGuard] 冷启动期间检测到 AutoRetainer MultiMode 已关闭（可能因卫月热更新重载），已自动重新启用（第 {Attempt}/5 次，Status={Status}）。",
+                        multiModeRecoverAttempts, GetAutoRetainerMultiModeEnabled());
+                    break;
+                }
 
                 var shouldFinishNormally = !targetStillReady && arAndLsIdle;
                 var shouldFinishColdStartIdleFallback = false;
@@ -1122,7 +1174,27 @@ public sealed class Plugin : IDalamudPlugin
                 if (currentRunIsColdStart && ClientState.IsLoggedIn && PlayerState.IsLoaded && arAndLsIdle && !Condition[ConditionFlag.BetweenAreas])
                 {
                     coldStartArIdleSinceUtc ??= nowUtc;
-                    if ((nowUtc - coldStartArIdleSinceUtc.Value).TotalSeconds >= 45.0)
+                    var idleSecs = (nowUtc - coldStartArIdleSinceUtc.Value).TotalSeconds;
+
+                    // 防护 3：若热更新打断了 AutoRetainer 进屋流程（角色在线但 15 秒仍不在工坊），主动补发一次 /li ws
+                    if (targetStillReady
+                        && !coldStartWorkshopFallbackSent
+                        && idleSecs >= 15.0
+                        && !IsInWorkshop()
+                        && IsPluginLoaded("Lifestream")
+                        && !IsCombatOrDuty())
+                    {
+                        coldStartWorkshopFallbackSent = true;
+                        coldStartArIdleSinceUtc = null;
+                        idleSinceUtc = null;
+                        StageMessage = "冷启动模式：正在补发 /li ws 前往部队工坊...";
+                        ChatGui.Print("[SubGuard] 检测到进屋收艇中断，正在自动补发 /li ws 前往部队工坊...");
+                        Log.Warning("[SubGuard] 冷启动期间角色在线但连续 15 秒未进入部队工坊，已主动补发 /li ws 送回工坊。");
+                        CommandManager.ProcessCommand("/li ws");
+                        break;
+                    }
+
+                    if (idleSecs >= 45.0)
                         shouldFinishColdStartIdleFallback = true;
                 }
                 else
@@ -1144,6 +1216,9 @@ public sealed class Plugin : IDalamudPlugin
                     currentRunIsColdStart = false;
                     idleSinceUtc = null;
                     coldStartArIdleSinceUtc = null;
+                    lastMultiModeRecoverUtc = DateTime.MinValue;
+                    multiModeRecoverAttempts = 0;
+                    coldStartWorkshopFallbackSent = false;
                     expectedSubKeys.Clear();
                     if (wasColdStart)
                         ClearColdStartFlag();

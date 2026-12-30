@@ -47,6 +47,7 @@ public sealed class HousingAutoVisit
     private DateTime lastActionUtc = DateTime.MinValue;
     private DateTime lastAutoAttemptUtc = DateTime.MinValue;
     private bool moveCommandIssued;
+    private bool teleportRetryIssued;
     private Action<bool, string>? onCompletedCallback;
 
     public HousingAutoVisit(Plugin plugin)
@@ -234,6 +235,7 @@ public sealed class HousingAutoVisit
 
         currentTargetType = targetQueue.Dequeue();
         moveCommandIssued = false;
+        teleportRetryIssued = false;
         lastActionUtc = DateTime.MinValue;
 
         var typeLabel = FormatTypeName(currentTargetType);
@@ -267,6 +269,7 @@ public sealed class HousingAutoVisit
         targetQueue.Clear();
         currentTargetType = string.Empty;
         moveCommandIssued = false;
+        teleportRetryIssued = false;
         StopMovement();
 
         var cb = onCompletedCallback;
@@ -309,7 +312,25 @@ public sealed class HousingAutoVisit
                         break;
                     }
 
-                    if (elapsed >= 15.0)
+                    // 若 Lifestream 正在被卫月热更新卸载/重载，等待其恢复后再继续，不误判失败
+                    if (!plugin.IsLifestreamReady())
+                    {
+                        StageMessage = $"{progressPrefix}检测到 Lifestream 正在重载，等待就绪后继续前往{typeLabel}...";
+                        break;
+                    }
+
+                    if (elapsed >= 10.0 && !teleportRetryIssued)
+                    {
+                        teleportRetryIssued = true;
+                        stageStartedUtc = nowUtc;
+                        var retryCmd = currentTargetType == "FreeCompany" ? "/li fc" : "/li home";
+                        StageMessage = $"{progressPrefix}检测到传送中断，正在重新调用 {retryCmd} 前往{typeLabel}...";
+                        plugin.Log.Warning("[SubGuard.HousingAutoVisit] {Type} 传送疑似因 Lifestream 重载中断，自动重发 {Cmd}。", currentTargetType, retryCmd);
+                        plugin.CommandManager.ProcessCommand(retryCmd);
+                        break;
+                    }
+
+                    if (elapsed >= 18.0)
                     {
                         CompleteCurrentTarget(false, $"{typeLabel}传送未抵达目标住宅区");
                     }
@@ -630,7 +651,7 @@ public sealed class HousingAutoVisit
         if (vnavIsReady == null)
             return true;
         try { return vnavIsReady.InvokeFunc(); }
-        catch { return true; }
+        catch { return false; }
     }
 
     private bool IsVnavRunning()

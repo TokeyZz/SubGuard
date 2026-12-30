@@ -72,6 +72,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ICallGateSubscriber<object>? autoRetainerEnableMultiMode;
     private readonly ICallGateSubscriber<bool>? autoRetainerCanAutoLogin;
     private readonly ICallGateSubscriber<string, bool>? autoRetainerRelog;
+    private readonly ICallGateSubscriber<bool>? vnavNavIsReady;
 
     // Alert state ("不点不取消" + 超时自动收艇)
     internal bool IsTestAlertActive { get; set; }
@@ -89,10 +90,17 @@ public sealed class Plugin : IDalamudPlugin
     private DateTime arStartedUtc = DateTime.MinValue;
     private DateTime? idleSinceUtc;
     private DateTime? coldStartArIdleSinceUtc;
+    private DateTime? coldStartTitleIdleSinceUtc;
     private DateTime? pendingTitleScreenExitUtc;
     private DateTime lastMultiModeRecoverUtc = DateTime.MinValue;
     private int multiModeRecoverAttempts;
-    private bool coldStartWorkshopFallbackSent;
+    private DateTime lastTitleLoginRecoverUtc = DateTime.MinValue;
+    private int titleLoginRecoverAttempts;
+    private DateTime lastWorkshopFallbackUtc = DateTime.MinValue;
+    private int coldStartWorkshopFallbackCount;
+    private DateTime? travelIdleSinceUtc;
+    private DateTime lastTravelRetryUtc = DateTime.MinValue;
+    private int travelWorkshopRetryCount;
     private HashSet<string> expectedSubKeys = new(StringComparer.Ordinal);
 
     // Polling timers
@@ -165,6 +173,9 @@ public sealed class Plugin : IDalamudPlugin
 
         try { autoRetainerRelog = PluginInterface.GetIpcSubscriber<string, bool>("AutoRetainer.PluginState.Relog"); }
         catch { autoRetainerRelog = null; }
+
+        try { vnavNavIsReady = PluginInterface.GetIpcSubscriber<bool>("vnavmesh.Nav.IsReady"); }
+        catch { vnavNavIsReady = null; }
 
         Ui = new UiWindows(this);
 
@@ -317,9 +328,50 @@ public sealed class Plugin : IDalamudPlugin
         catch { return false; }
     }
 
+    internal bool IsLifestreamReady()
+    {
+        if (!IsPluginLoaded("Lifestream"))
+            return false;
+
+        if (!CommandManager.Commands.ContainsKey("/li"))
+            return false;
+
+        if (lifestreamIsBusy == null)
+            return true;
+
+        try
+        {
+            _ = lifestreamIsBusy.InvokeFunc();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal bool IsVnavmeshReady()
+    {
+        // 若未安装 vnavmesh 则不阻塞；若已安装则必须确认其 IPC 可调用且导航网格就绪（避开热更新卸载或重建窗口）
+        if (!IsPluginLoaded("vnavmesh"))
+            return true;
+
+        if (vnavNavIsReady == null)
+            return true;
+
+        try
+        {
+            return vnavNavIsReady.InvokeFunc();
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     internal bool IsAutoRetainerReadyForColdStart()
     {
-        if (!IsPluginLoaded("AutoRetainer") || !IsPluginLoaded("Lifestream"))
+        if (!IsPluginLoaded("AutoRetainer") || !IsLifestreamReady())
             return false;
 
         if (!CommandManager.Commands.ContainsKey("/ays"))
@@ -330,7 +382,7 @@ public sealed class Plugin : IDalamudPlugin
 
         try
         {
-            // 真正调通一次 IPC，确保 AutoRetainer 已完成全部初始化（避免刚加载时的 1~2 秒竞态）
+            // 真正调通一次 IPC，确保 AutoRetainer 与 Lifestream 均已完成初始化（避免热更新卸载/重装窗口竞态）
             _ = autoRetainerGetMultiMode.InvokeFunc();
             return true;
         }
@@ -583,6 +635,57 @@ public sealed class Plugin : IDalamudPlugin
         return Math.Max(0L, (alertCountdownStartUnix + totalSec) - now);
     }
 
+    private void ResetAutoCollectRecoveryState()
+    {
+        idleSinceUtc = null;
+        coldStartArIdleSinceUtc = null;
+        coldStartTitleIdleSinceUtc = null;
+        lastMultiModeRecoverUtc = DateTime.MinValue;
+        multiModeRecoverAttempts = 0;
+        lastTitleLoginRecoverUtc = DateTime.MinValue;
+        titleLoginRecoverAttempts = 0;
+        lastWorkshopFallbackUtc = DateTime.MinValue;
+        coldStartWorkshopFallbackCount = 0;
+        travelIdleSinceUtc = null;
+        lastTravelRetryUtc = DateTime.MinValue;
+        travelWorkshopRetryCount = 0;
+    }
+
+    private bool TryTriggerTitleScreenAutoLogin(string reason)
+    {
+        var readyTarget = GetReadySubmarines().FirstOrDefault();
+        if (readyTarget == null || string.IsNullOrWhiteSpace(readyTarget.CharacterName) || string.IsNullOrWhiteSpace(readyTarget.WorldName))
+            return false;
+
+        var charWithWorld = $"{readyTarget.CharacterName}@{readyTarget.WorldName}";
+        var relogged = false;
+        if (autoRetainerRelog != null)
+        {
+            try { relogged = autoRetainerRelog.InvokeFunc(charWithWorld); }
+            catch { relogged = false; }
+        }
+
+        if (!relogged && lifestreamChangeCharacter != null)
+        {
+            try
+            {
+                var rc = lifestreamChangeCharacter.InvokeFunc(readyTarget.CharacterName, readyTarget.WorldName);
+                relogged = rc == 0;
+                Log.Information("[SubGuard] 已通过 Lifestream.ChangeCharacter({Chara}) 触发标题界面自动登录（{Reason}），返回码={Rc}", charWithWorld, reason, rc);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "[SubGuard] 调用 Lifestream.ChangeCharacter 失败（{Reason}）", reason);
+            }
+        }
+        else if (relogged)
+        {
+            Log.Information("[SubGuard] 已通过 AutoRetainer.Relog({Chara}) 触发标题界面自动登录（{Reason}）。", charWithWorld, reason);
+        }
+
+        return relogged;
+    }
+
     internal void StartAutoCollect(bool isColdStart)
     {
         IsTestAlertActive = false;
@@ -606,9 +709,7 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         currentRunIsColdStart = isColdStart;
-        lastMultiModeRecoverUtc = DateTime.MinValue;
-        multiModeRecoverAttempts = 0;
-        coldStartWorkshopFallbackSent = false;
+        ResetAutoCollectRecoveryState();
         expectedSubKeys = GetReadySubmarines()
             .Select(s => $"{s.CharacterKey}:{s.Slot}:{s.ReturnTime}")
             .ToHashSet(StringComparer.Ordinal);
@@ -632,12 +733,8 @@ public sealed class Plugin : IDalamudPlugin
         Stage = AutoCollectStage.Idle;
         StageMessage = reason;
         currentRunIsColdStart = false;
-        idleSinceUtc = null;
-        coldStartArIdleSinceUtc = null;
         pendingTitleScreenExitUtc = null;
-        lastMultiModeRecoverUtc = DateTime.MinValue;
-        multiModeRecoverAttempts = 0;
-        coldStartWorkshopFallbackSent = false;
+        ResetAutoCollectRecoveryState();
         expectedSubKeys.Clear();
         ClearColdStartFlag();
 
@@ -928,9 +1025,7 @@ public sealed class Plugin : IDalamudPlugin
 
                     coldStartHandledThisSession = true;
                     currentRunIsColdStart = true;
-                    lastMultiModeRecoverUtc = DateTime.MinValue;
-                    multiModeRecoverAttempts = 0;
-                    coldStartWorkshopFallbackSent = false;
+                    ResetAutoCollectRecoveryState();
                     Stage = AutoCollectStage.RunningAutoRetainer;
                     StageMessage = "冷启动模式（插件热更新后已自动接管）：等待收艇完成并自动退出...";
                     var startedUtc = DateTimeOffset.FromUnixTimeSeconds(startedUnix).UtcDateTime;
@@ -992,9 +1087,7 @@ public sealed class Plugin : IDalamudPlugin
                 MarkColdStartFlagActive(new DateTimeOffset(nowUtc).ToUnixTimeSeconds());
                 coldStartHandledThisSession = true;
                 currentRunIsColdStart = true;
-                lastMultiModeRecoverUtc = DateTime.MinValue;
-                multiModeRecoverAttempts = 0;
-                coldStartWorkshopFallbackSent = false;
+                ResetAutoCollectRecoveryState();
                 Stage = AutoCollectStage.RunningAutoRetainer;
                 StageMessage = "冷启动模式：已触发 AutoRetainer 自动选角与收艇...";
                 stageStartedUtc = nowUtc;
@@ -1009,37 +1102,7 @@ public sealed class Plugin : IDalamudPlugin
                 // 如果在标题界面且有待收潜水艇，直接触发 Relog/ChangeCharacter 点击「开始游戏」并选角进服
                 // （避免 AutoRetainer 未开 MultiWaitOnLoginScreen 时停在标题界面不主动登录）
                 if (!ClientState.IsLoggedIn)
-                {
-                    var readyTarget = GetReadySubmarines().FirstOrDefault();
-                    if (readyTarget != null && !string.IsNullOrWhiteSpace(readyTarget.CharacterName) && !string.IsNullOrWhiteSpace(readyTarget.WorldName))
-                    {
-                        var charWithWorld = $"{readyTarget.CharacterName}@{readyTarget.WorldName}";
-                        var relogged = false;
-                        if (autoRetainerRelog != null)
-                        {
-                            try { relogged = autoRetainerRelog.InvokeFunc(charWithWorld); }
-                            catch { relogged = false; }
-                        }
-
-                        if (!relogged && lifestreamChangeCharacter != null)
-                        {
-                            try
-                            {
-                                var rc = lifestreamChangeCharacter.InvokeFunc(readyTarget.CharacterName, readyTarget.WorldName);
-                                relogged = rc == 0;
-                                Log.Information("[SubGuard] 已通过 Lifestream.ChangeCharacter({Chara}) 触发标题界面自动登录，返回码={Rc}", charWithWorld, rc);
-                            }
-                            catch (Exception ex)
-                            {
-                                Log.Warning(ex, "[SubGuard] 调用 Lifestream.ChangeCharacter 失败");
-                            }
-                        }
-                        else if (relogged)
-                        {
-                            Log.Information("[SubGuard] 已通过 AutoRetainer.Relog({Chara}) 触发标题界面自动登录。", charWithWorld);
-                        }
-                    }
-                }
+                    TryTriggerTitleScreenAutoLogin("冷启动首次触发");
 
                 Log.Information("[SubGuard] 检测到冷启动标记且 AutoRetainer IPC 已就绪，已启用 MultiMode (Status={Status})，会话已绑定 PID={Pid}。", GetAutoRetainerMultiModeEnabled(), Environment.ProcessId);
                 return;
@@ -1071,6 +1134,7 @@ public sealed class Plugin : IDalamudPlugin
             case AutoCollectStage.TravelingToWorkshop:
                 if (IsInWorkshop() && !IsLifestreamBusy() && !Condition[ConditionFlag.BetweenAreas])
                 {
+                    travelIdleSinceUtc = null;
                     // 稍作稳定，确保工房数据加载完毕
                     if (elapsed >= 2.0)
                         EnterWorkshopCollectPhase();
@@ -1078,6 +1142,33 @@ public sealed class Plugin : IDalamudPlugin
                 else if (elapsed > 150.0)
                 {
                     EmergencyStop("前往部队工房超时（150秒），已自动停止");
+                }
+                else if (elapsed >= 8.0 && !IsLifestreamBusy() && !Condition[ConditionFlag.BetweenAreas])
+                {
+                    // 防止手动回工房途中 Lifestream / vnavmesh 热更新打断传送：就绪后最多自动重发 2 次 /li ws
+                    if (!IsLifestreamReady() || !IsVnavmeshReady())
+                    {
+                        travelIdleSinceUtc = null;
+                        StageMessage = "检测到 Lifestream / vnavmesh 正在重载或构建网格，等待就绪后继续回工房...";
+                        break;
+                    }
+
+                    travelIdleSinceUtc ??= nowUtc;
+                    if ((nowUtc - travelIdleSinceUtc.Value).TotalSeconds >= 6.0
+                        && travelWorkshopRetryCount < 2
+                        && (nowUtc - lastTravelRetryUtc).TotalSeconds >= 12.0)
+                    {
+                        travelWorkshopRetryCount++;
+                        lastTravelRetryUtc = nowUtc;
+                        travelIdleSinceUtc = null;
+                        StageMessage = $"检测到回工房中断，正在重新调用 /li ws（第 {travelWorkshopRetryCount}/2 次）...";
+                        Log.Warning("[SubGuard] TravelingToWorkshop 期间 Lifestream 意外空闲，重新补发 /li ws（第 {Attempt}/2 次）。", travelWorkshopRetryCount);
+                        CommandManager.ProcessCommand("/li ws");
+                    }
+                }
+                else
+                {
+                    travelIdleSinceUtc = null;
                 }
                 break;
 
@@ -1130,18 +1221,19 @@ public sealed class Plugin : IDalamudPlugin
                     ? stillReady.Count > 0
                     : stillReady.Any(s => s.IsCurrentCharacter);
 
-                // 防护 1：冷启动期间若 AutoRetainer 正在被卫月热更新卸载/重载，绝不计入空闲退出超时
+                // 防护 1：冷启动期间若 AutoRetainer / Lifestream 正在被卫月热更新卸载/重载，绝不计入空闲退出超时
                 if (currentRunIsColdStart && Config.UseAutoRetainer && targetStillReady && !IsAutoRetainerReadyForColdStart())
                 {
                     coldStartArIdleSinceUtc = null;
+                    coldStartTitleIdleSinceUtc = null;
                     idleSinceUtc = null;
-                    StageMessage = "冷启动模式：检测到 AutoRetainer 正在热更新重载，等待就绪后自动恢复收艇...";
+                    StageMessage = "冷启动模式：检测到 AutoRetainer / Lifestream 正在热更新重载，等待就绪后自动恢复收艇...";
                     break;
                 }
 
                 var arAndLsIdle = !IsAutoRetainerBusy() && !IsLifestreamBusy();
 
-                // 防护 2：AutoRetainer 热更新重载后默认 MultiMode=false，检测到后自动重新拉起并重置空闲计时
+                // 防护 2A：AutoRetainer 热更新重载后默认 MultiMode=false，检测到后自动重新拉起并重置空闲计时
                 if (currentRunIsColdStart
                     && Config.UseAutoRetainer
                     && targetStillReady
@@ -1168,28 +1260,74 @@ public sealed class Plugin : IDalamudPlugin
                     break;
                 }
 
+                // 防护 2B：若标题/选角界面自动登录中途因 Lifestream / AutoRetainer 热更新被清空任务，自动重发登录（最多 3 次）
+                if (currentRunIsColdStart && targetStillReady && !ClientState.IsLoggedIn && arAndLsIdle)
+                {
+                    var canAutoLoginNow = true;
+                    if (autoRetainerCanAutoLogin != null)
+                    {
+                        try { canAutoLoginNow = autoRetainerCanAutoLogin.InvokeFunc(); }
+                        catch { canAutoLoginNow = false; }
+                    }
+
+                    if (canAutoLoginNow)
+                    {
+                        coldStartTitleIdleSinceUtc ??= nowUtc;
+                        if ((nowUtc - coldStartTitleIdleSinceUtc.Value).TotalSeconds >= 20.0
+                            && titleLoginRecoverAttempts < 3
+                            && (nowUtc - lastTitleLoginRecoverUtc).TotalSeconds >= 25.0)
+                        {
+                            titleLoginRecoverAttempts++;
+                            lastTitleLoginRecoverUtc = nowUtc;
+                            coldStartTitleIdleSinceUtc = null;
+                            StageMessage = $"冷启动模式：检测到标题界面登录中断，正在重新触发选角进服（第 {titleLoginRecoverAttempts}/3 次）...";
+                            TryTriggerTitleScreenAutoLogin($"标题界面中断重试 {titleLoginRecoverAttempts}/3");
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        coldStartTitleIdleSinceUtc = null;
+                    }
+                }
+                else
+                {
+                    coldStartTitleIdleSinceUtc = null;
+                }
+
                 var shouldFinishNormally = !targetStillReady && arAndLsIdle;
                 var shouldFinishColdStartIdleFallback = false;
 
                 if (currentRunIsColdStart && ClientState.IsLoggedIn && PlayerState.IsLoaded && arAndLsIdle && !Condition[ConditionFlag.BetweenAreas])
                 {
+                    // 若角色不在工坊且 vnavmesh 正在热更新/重建导航网格，暂不计入空闲退出超时
+                    if (targetStillReady && !IsInWorkshop() && !IsVnavmeshReady())
+                    {
+                        coldStartArIdleSinceUtc = null;
+                        StageMessage = "冷启动模式：等待 vnavmesh 导航网格就绪...";
+                        break;
+                    }
+
                     coldStartArIdleSinceUtc ??= nowUtc;
                     var idleSecs = (nowUtc - coldStartArIdleSinceUtc.Value).TotalSeconds;
 
-                    // 防护 3：若热更新打断了 AutoRetainer 进屋流程（角色在线但 15 秒仍不在工坊），主动补发一次 /li ws
+                    // 防护 3：若热更新打断了进屋流程（角色在线但连续 15 秒仍不在工坊），在 Lifestream & vnavmesh 就绪后主动补发 /li ws（最多 2 次）
                     if (targetStillReady
-                        && !coldStartWorkshopFallbackSent
+                        && coldStartWorkshopFallbackCount < 2
                         && idleSecs >= 15.0
+                        && (nowUtc - lastWorkshopFallbackUtc).TotalSeconds >= 25.0
                         && !IsInWorkshop()
-                        && IsPluginLoaded("Lifestream")
+                        && IsLifestreamReady()
+                        && IsVnavmeshReady()
                         && !IsCombatOrDuty())
                     {
-                        coldStartWorkshopFallbackSent = true;
+                        coldStartWorkshopFallbackCount++;
+                        lastWorkshopFallbackUtc = nowUtc;
                         coldStartArIdleSinceUtc = null;
                         idleSinceUtc = null;
-                        StageMessage = "冷启动模式：正在补发 /li ws 前往部队工坊...";
-                        ChatGui.Print("[SubGuard] 检测到进屋收艇中断，正在自动补发 /li ws 前往部队工坊...");
-                        Log.Warning("[SubGuard] 冷启动期间角色在线但连续 15 秒未进入部队工坊，已主动补发 /li ws 送回工坊。");
+                        StageMessage = $"冷启动模式：正在补发 /li ws 前往部队工坊（第 {coldStartWorkshopFallbackCount}/2 次）...";
+                        ChatGui.Print($"[SubGuard] 检测到进屋收艇中断，正在自动补发 /li ws 前往部队工坊（第 {coldStartWorkshopFallbackCount}/2 次）...");
+                        Log.Warning("[SubGuard] 冷启动期间角色在线但连续 15 秒未进入部队工坊，已主动补发 /li ws（第 {Attempt}/2 次）。", coldStartWorkshopFallbackCount);
                         CommandManager.ProcessCommand("/li ws");
                         break;
                     }
@@ -1214,11 +1352,7 @@ public sealed class Plugin : IDalamudPlugin
                     var wasColdStart = currentRunIsColdStart;
                     Stage = AutoCollectStage.Idle;
                     currentRunIsColdStart = false;
-                    idleSinceUtc = null;
-                    coldStartArIdleSinceUtc = null;
-                    lastMultiModeRecoverUtc = DateTime.MinValue;
-                    multiModeRecoverAttempts = 0;
-                    coldStartWorkshopFallbackSent = false;
+                    ResetAutoCollectRecoveryState();
                     expectedSubKeys.Clear();
                     if (wasColdStart)
                         ClearColdStartFlag();

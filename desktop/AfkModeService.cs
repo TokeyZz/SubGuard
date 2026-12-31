@@ -131,23 +131,25 @@ public static class AfkModeService
         {
             try
             {
-                var root = JsonNode.Parse(SubDataReader.ReadAllTextShared(paths.DalamudConfigPath))?.AsObject();
+                var root = JsonNode.Parse(SubDataReader.ReadAllTextShared(paths.DalamudConfigPath)) as JsonObject;
                 if (root != null)
                 {
-                    if (root["DefaultProfile"]?["Plugins"]?["$values"] is JsonArray defPlugins)
+                    var activePlugins = GetActiveProfilePluginsArray(root);
+                    if (activePlugins != null)
                     {
-                        foreach (var item in defPlugins)
+                        foreach (var item in activePlugins)
                         {
-                            if (item?["IsEnabled"]?.GetValue<bool>() == true)
+                            if (item is JsonObject obj && GetProfileEntryEnabled(obj))
                                 enabledProfile++;
                         }
                     }
 
-                    if (root["DevPluginLoadLocations"]?["$values"] is JsonArray devLocs)
+                    var devLocs = ExtractJsonArray(root["DevPluginLoadLocations"]);
+                    if (devLocs != null)
                     {
                         foreach (var item in devLocs)
                         {
-                            if (item?["IsEnabled"]?.GetValue<bool>() == true)
+                            if (item is JsonObject obj && obj["IsEnabled"] is JsonValue v && v.TryGetValue<bool>(out var en) && en)
                                 enabledDev++;
                         }
                     }
@@ -230,32 +232,36 @@ public static class AfkModeService
         {
             try
             {
-                var root = JsonNode.Parse(SubDataReader.ReadAllTextShared(paths.DalamudConfigPath))?.AsObject();
+                var root = JsonNode.Parse(SubDataReader.ReadAllTextShared(paths.DalamudConfigPath)) as JsonObject;
                 if (root != null)
                 {
-                    if (root["DefaultProfile"]?["Plugins"]?["$values"] is JsonArray defPlugins)
+                    var activePlugins = GetActiveProfilePluginsArray(root);
+                    if (activePlugins != null)
                     {
-                        foreach (var item in defPlugins)
+                        var seenInProfile = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var item in activePlugins)
                         {
                             if (item is not JsonObject obj) continue;
-                            var name = obj["InternalName"]?.GetValue<string>();
+                            var name = GetProfileEntryName(obj);
                             if (string.IsNullOrWhiteSpace(name)) continue;
-                            var enabled = obj["IsEnabled"]?.GetValue<bool>() == true;
+                            var enabled = GetProfileEntryEnabled(obj);
+                            var alreadySeen = !seenInProfile.Add(name);
                             if (byName.TryGetValue(name, out var cur))
-                                byName[name] = (cur.DisplayName, cur.Version, cur.IsDev, enabled);
+                                byName[name] = (cur.DisplayName, cur.Version, cur.IsDev, alreadySeen ? (cur.NormallyEnabled || enabled) : enabled);
                             else
                                 byName[name] = (name, string.Empty, false, enabled);
                         }
                     }
 
-                    if (root["DevPluginLoadLocations"]?["$values"] is JsonArray devLocs)
+                    var devLocs = ExtractJsonArray(root["DevPluginLoadLocations"]);
+                    if (devLocs != null)
                     {
                         foreach (var item in devLocs)
                         {
                             if (item is not JsonObject obj) continue;
                             var path = obj["Path"]?.GetValue<string>();
                             if (string.IsNullOrWhiteSpace(path)) continue;
-                            var enabled = obj["IsEnabled"]?.GetValue<bool>() == true;
+                            var enabled = obj["IsEnabled"] is JsonValue v && v.TryGetValue<bool>(out var en) && en;
                             var devName = InferPluginNameFromDllPath(path);
                             if (string.IsNullOrWhiteSpace(devName)) continue;
                             if (byName.TryGetValue(devName, out var cur))
@@ -341,19 +347,19 @@ public static class AfkModeService
 
             // 读取 dalamudConfig.json
             var rawDc = File.ReadAllText(paths.DalamudConfigPath, Encoding.UTF8);
-            var dcRoot = JsonNode.Parse(rawDc)?.AsObject()
-                ?? throw new InvalidDataException("dalamudConfig.json 解析失败（根节点为空）。");
+            var dcRoot = JsonNode.Parse(rawDc) as JsonObject
+                ?? throw new InvalidDataException("dalamudConfig.json 解析失败（根节点非对象）。");
 
-            // 1. 收集 Profile 层原始状态
+            // 1. 收集 Profile 层原始状态（同时兼容新版 PluginProfiles 与旧版 DefaultProfile/SavedProfiles）
             var allProfiles = EnumerateProfileObjects(dcRoot);
             foreach (var (profileId, pluginsArr) in allProfiles)
             {
                 foreach (var node in pluginsArr)
                 {
                     if (node is not JsonObject obj) continue;
-                    var internalName = obj["InternalName"]?.GetValue<string>() ?? string.Empty;
-                    var workingId = obj["WorkingPluginId"]?.GetValue<string>() ?? string.Empty;
-                    var isEnabled = obj["IsEnabled"]?.GetValue<bool>() == true;
+                    var internalName = GetProfileEntryName(obj);
+                    var workingId = GetProfileEntryWorkingId(obj);
+                    var isEnabled = GetProfileEntryEnabled(obj);
                     if (string.IsNullOrWhiteSpace(internalName) && string.IsNullOrWhiteSpace(workingId))
                         continue;
 
@@ -369,14 +375,15 @@ public static class AfkModeService
 
             // 2. 收集本地开发插件 (DevPluginLoadLocations & DevPluginSettings) 原始状态
             var devPathsToKeep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (dcRoot["DevPluginLoadLocations"]?["$values"] is JsonArray devLocs)
+            var devLocs = ExtractJsonArray(dcRoot["DevPluginLoadLocations"]);
+            if (devLocs != null)
             {
                 foreach (var node in devLocs)
                 {
                     if (node is not JsonObject obj) continue;
                     var path = obj["Path"]?.GetValue<string>() ?? string.Empty;
                     if (string.IsNullOrWhiteSpace(path)) continue;
-                    var isEnabled = obj["IsEnabled"]?.GetValue<bool>() == true;
+                    var isEnabled = obj["IsEnabled"] is JsonValue v && v.TryGetValue<bool>(out var en) && en;
                     snapshot.DevLocationStates[path] = isEnabled;
 
                     // 仅当白名单插件没有在 installedPlugins 中安装、且原本是通过 dev 加载时，保留该 dev 项
@@ -391,8 +398,8 @@ public static class AfkModeService
                 foreach (var kv in devSettings)
                 {
                     if (kv.Key == "$type" || kv.Value is not JsonObject obj) continue;
-                    if (obj["StartOnBoot"] != null)
-                        snapshot.DevPluginBootStates[kv.Key] = obj["StartOnBoot"]!.GetValue<bool>();
+                    if (obj["StartOnBoot"] is JsonValue bv && bv.TryGetValue<bool>(out var startOnBoot))
+                        snapshot.DevPluginBootStates[kv.Key] = startOnBoot;
                 }
             }
 
@@ -437,24 +444,25 @@ public static class AfkModeService
                 foreach (var node in pluginsArr)
                 {
                     if (node is not JsonObject obj) continue;
-                    var internalName = obj["InternalName"]?.GetValue<string>() ?? string.Empty;
+                    var internalName = GetProfileEntryName(obj);
                     var shouldKeep = keepSet.Contains(internalName);
-                    var wasEnabled = obj["IsEnabled"]?.GetValue<bool>() == true;
+                    var wasEnabled = GetProfileEntryEnabled(obj);
                     if (!shouldKeep && wasEnabled)
                     {
-                        obj["IsEnabled"] = false;
+                        SetProfileEntryEnabled(obj, false);
                         profileDisabled++;
                     }
                     else if (shouldKeep && !wasEnabled)
                     {
-                        obj["IsEnabled"] = true;
+                        SetProfileEntryEnabled(obj, true);
                     }
                 }
             }
 
             // 应用第 2 层：修改本地开发插件 (DevPluginLoadLocations & DevPluginSettings)
             var devDisabled = 0;
-            if (dcRoot["DevPluginLoadLocations"]?["$values"] is JsonArray devLocsApply)
+            var devLocsApply = ExtractJsonArray(dcRoot["DevPluginLoadLocations"]);
+            if (devLocsApply != null)
             {
                 foreach (var node in devLocsApply)
                 {
@@ -462,7 +470,7 @@ public static class AfkModeService
                     var path = obj["Path"]?.GetValue<string>() ?? string.Empty;
                     if (string.IsNullOrWhiteSpace(path)) continue;
                     var shouldKeep = devPathsToKeep.Contains(path);
-                    if (!shouldKeep && obj["IsEnabled"]?.GetValue<bool>() == true)
+                    if (!shouldKeep && obj["IsEnabled"] is JsonValue v && v.TryGetValue<bool>(out var en) && en)
                     {
                         obj["IsEnabled"] = false;
                         devDisabled++;
@@ -476,7 +484,7 @@ public static class AfkModeService
                 {
                     if (kv.Key == "$type" || kv.Value is not JsonObject obj) continue;
                     var shouldKeep = devPathsToKeep.Contains(kv.Key);
-                    if (!shouldKeep && obj["StartOnBoot"]?.GetValue<bool>() == true)
+                    if (!shouldKeep && obj["StartOnBoot"] is JsonValue bv && bv.TryGetValue<bool>(out var startOnBoot) && startOnBoot)
                     {
                         obj["StartOnBoot"] = false;
                     }
@@ -540,18 +548,26 @@ public static class AfkModeService
         try
         {
             var rawDc = File.ReadAllText(paths.DalamudConfigPath, Encoding.UTF8);
-            var dcRoot = JsonNode.Parse(rawDc)?.AsObject()
-                ?? throw new InvalidDataException("dalamudConfig.json 解析失败（根节点为空）。");
+            var dcRoot = JsonNode.Parse(rawDc) as JsonObject
+                ?? throw new InvalidDataException("dalamudConfig.json 解析失败（根节点非对象）。");
 
-            // 1. 按项精确还原 Profile 层（保留 A 游期间 Dalamud 新增的其他字段与新装插件）
+            // 1. 按项精确还原 Profile 层（保留 A 游期间 Dalamud 新增的其他字段与新装插件；兼容新旧卫月跨版本格式切换）
             var profileLookupById = new Dictionary<(string ProfileId, string WorkingId), bool>();
+            var profileLookupByWorkingOnly = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             var profileLookupByName = new Dictionary<(string ProfileId, string InternalName), bool>();
+            var profileLookupByNameOnly = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             foreach (var p in snapshot.ProfilePluginStates)
             {
                 if (!string.IsNullOrWhiteSpace(p.WorkingPluginId))
+                {
                     profileLookupById[(p.ProfileId, p.WorkingPluginId)] = p.OriginalIsEnabled;
+                    profileLookupByWorkingOnly[p.WorkingPluginId] = p.OriginalIsEnabled;
+                }
                 if (!string.IsNullOrWhiteSpace(p.InternalName))
+                {
                     profileLookupByName[(p.ProfileId, p.InternalName.ToLowerInvariant())] = p.OriginalIsEnabled;
+                    profileLookupByNameOnly[p.InternalName] = p.OriginalIsEnabled;
+                }
             }
 
             var profileRestored = 0;
@@ -560,20 +576,24 @@ public static class AfkModeService
                 foreach (var node in pluginsArr)
                 {
                     if (node is not JsonObject obj) continue;
-                    var workingId = obj["WorkingPluginId"]?.GetValue<string>() ?? string.Empty;
-                    var internalName = obj["InternalName"]?.GetValue<string>() ?? string.Empty;
+                    var workingId = GetProfileEntryWorkingId(obj);
+                    var internalName = GetProfileEntryName(obj);
 
                     var origEnabled = false;
                     var found = !string.IsNullOrWhiteSpace(workingId) && profileLookupById.TryGetValue((profileId, workingId), out origEnabled);
+                    if (!found && !string.IsNullOrWhiteSpace(workingId))
+                        found = profileLookupByWorkingOnly.TryGetValue(workingId, out origEnabled);
                     if (!found && !string.IsNullOrWhiteSpace(internalName))
                         found = profileLookupByName.TryGetValue((profileId, internalName.ToLowerInvariant()), out origEnabled);
+                    if (!found && !string.IsNullOrWhiteSpace(internalName))
+                        found = profileLookupByNameOnly.TryGetValue(internalName, out origEnabled);
 
                     if (found)
                     {
-                        var cur = obj["IsEnabled"]?.GetValue<bool>() == true;
+                        var cur = GetProfileEntryEnabled(obj);
                         if (cur != origEnabled)
                         {
-                            obj["IsEnabled"] = origEnabled;
+                            SetProfileEntryEnabled(obj, origEnabled);
                             if (origEnabled) profileRestored++;
                         }
                     }
@@ -582,7 +602,8 @@ public static class AfkModeService
 
             // 2. 精确还原本地开发插件 (DevPluginLoadLocations & DevPluginSettings)
             var devRestored = 0;
-            if (dcRoot["DevPluginLoadLocations"]?["$values"] is JsonArray devLocs)
+            var devLocs = ExtractJsonArray(dcRoot["DevPluginLoadLocations"]);
+            if (devLocs != null)
             {
                 foreach (var node in devLocs)
                 {
@@ -590,7 +611,7 @@ public static class AfkModeService
                     var path = obj["Path"]?.GetValue<string>() ?? string.Empty;
                     if (snapshot.DevLocationStates.TryGetValue(path, out var origEnabled))
                     {
-                        var cur = obj["IsEnabled"]?.GetValue<bool>() == true;
+                        var cur = obj["IsEnabled"] is JsonValue v && v.TryGetValue<bool>(out var en) && en;
                         if (cur != origEnabled)
                         {
                             obj["IsEnabled"] = origEnabled;
@@ -607,7 +628,8 @@ public static class AfkModeService
                     if (kv.Key == "$type" || kv.Value is not JsonObject obj) continue;
                     if (snapshot.DevPluginBootStates.TryGetValue(kv.Key, out var origBoot))
                     {
-                        if (obj["StartOnBoot"]?.GetValue<bool>() != origBoot)
+                        var curBoot = obj["StartOnBoot"] is JsonValue bv && bv.TryGetValue<bool>(out var cur) && cur;
+                        if (curBoot != origBoot)
                             obj["StartOnBoot"] = origBoot;
                     }
                 }
@@ -679,26 +701,117 @@ public static class AfkModeService
         }
     }
 
+    private static JsonArray? ExtractJsonArray(JsonNode? node)
+    {
+        if (node is JsonArray arr)
+            return arr;
+        if (node is JsonObject obj && obj["$values"] is JsonArray wrapped)
+            return wrapped;
+        return null;
+    }
+
+    private static string GetProfileEntryName(JsonObject obj)
+        => obj["InternalName"]?.GetValue<string>() ?? obj["n"]?.GetValue<string>() ?? string.Empty;
+
+    private static string GetProfileEntryWorkingId(JsonObject obj)
+        => obj["WorkingPluginId"]?.GetValue<string>() ?? obj["id"]?.GetValue<string>() ?? string.Empty;
+
+    private static bool GetProfileEntryEnabled(JsonObject obj)
+    {
+        if (obj["IsEnabled"] is JsonValue v1 && v1.TryGetValue<bool>(out var b1)) return b1;
+        if (obj["e"] is JsonValue v2 && v2.TryGetValue<bool>(out var b2)) return b2;
+        return false;
+    }
+
+    private static void SetProfileEntryEnabled(JsonObject obj, bool enabled)
+    {
+        if (obj.ContainsKey("IsEnabled"))
+            obj["IsEnabled"] = enabled;
+        else
+            obj["e"] = enabled;
+    }
+
+    private static JsonArray? GetActiveProfilePluginsArray(JsonObject dcRoot)
+    {
+        // 新版卫月格式：PluginProfiles + ActiveProfileGUID
+        var profilesArr = ExtractJsonArray(dcRoot["PluginProfiles"]);
+        if (profilesArr != null && profilesArr.Count > 0)
+        {
+            var activeGuid = dcRoot["ActiveProfileGUID"]?.GetValue<string>();
+            JsonObject? chosen = null;
+            if (!string.IsNullOrWhiteSpace(activeGuid))
+            {
+                foreach (var item in profilesArr)
+                {
+                    if (item is JsonObject prof && string.Equals(prof["id"]?.GetValue<string>(), activeGuid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        chosen = prof;
+                        break;
+                    }
+                }
+            }
+
+            chosen ??= profilesArr.OfType<JsonObject>().FirstOrDefault();
+            if (chosen != null)
+                return ExtractJsonArray(chosen["p"]) ?? ExtractJsonArray(chosen["Plugins"]);
+        }
+
+        // 旧版卫月格式：DefaultProfile.Plugins.$values
+        if (dcRoot["DefaultProfile"] is JsonObject defProf)
+            return ExtractJsonArray(defProf["Plugins"]) ?? ExtractJsonArray(defProf["p"]);
+
+        return null;
+    }
+
     private static List<(string ProfileId, JsonArray Plugins)> EnumerateProfileObjects(JsonObject dcRoot)
     {
         var list = new List<(string, JsonArray)>();
 
-        if (dcRoot["DefaultProfile"] is JsonObject defProf &&
-            defProf["Plugins"]?["$values"] is JsonArray defArr)
+        // 1. 新版卫月格式：PluginProfiles（字段：id / n / p）
+        var pluginProfiles = ExtractJsonArray(dcRoot["PluginProfiles"]);
+        if (pluginProfiles != null)
         {
-            var id = defProf["id"]?.GetValue<string>() ?? "DEFAULT";
-            list.Add((id, defArr));
+            var idx = 0;
+            foreach (var item in pluginProfiles)
+            {
+                if (item is JsonObject prof)
+                {
+                    var arr = ExtractJsonArray(prof["p"]) ?? ExtractJsonArray(prof["Plugins"]);
+                    if (arr != null)
+                    {
+                        var id = prof["id"]?.GetValue<string>() ?? $"PROFILE_{idx}";
+                        list.Add((id, arr));
+                    }
+                }
+                idx++;
+            }
         }
 
-        if (dcRoot["SavedProfiles"]?["$values"] is JsonArray savedArr)
+        // 2. 旧版卫月格式：DefaultProfile + SavedProfiles
+        if (dcRoot["DefaultProfile"] is JsonObject defProf)
+        {
+            var defArr = ExtractJsonArray(defProf["Plugins"]) ?? ExtractJsonArray(defProf["p"]);
+            if (defArr != null)
+            {
+                var id = defProf["id"]?.GetValue<string>() ?? "DEFAULT";
+                list.Add((id, defArr));
+            }
+        }
+
+        var savedArr = ExtractJsonArray(dcRoot["SavedProfiles"]);
+        if (savedArr != null)
         {
             var idx = 0;
             foreach (var item in savedArr)
             {
-                if (item is JsonObject prof && prof["Plugins"]?["$values"] is JsonArray arr)
+                if (item is JsonObject prof)
                 {
-                    var id = prof["id"]?.GetValue<string>() ?? $"SAVED_{idx}";
-                    list.Add((id, arr));
+                    var arr = ExtractJsonArray(prof["Plugins"]) ?? ExtractJsonArray(prof["p"]);
+                    if (arr != null)
+                    {
+                        var id = prof["id"]?.GetValue<string>() ?? $"SAVED_{idx}";
+                        list.Add((id, arr));
+                    }
                 }
                 idx++;
             }
@@ -739,7 +852,7 @@ public static class AfkModeService
 
             try
             {
-                var node = JsonNode.Parse(SubDataReader.ReadAllTextShared(manifestPath))?.AsObject();
+                var node = JsonNode.Parse(SubDataReader.ReadAllTextShared(manifestPath)) as JsonObject;
                 if (node == null) continue;
                 var internalName = node["InternalName"]?.GetValue<string>();
                 if (string.IsNullOrWhiteSpace(internalName))
@@ -770,7 +883,7 @@ public static class AfkModeService
         try
         {
             var raw = File.ReadAllText(manifestPath, Encoding.UTF8);
-            var obj = JsonNode.Parse(raw)?.AsObject();
+            var obj = JsonNode.Parse(raw) as JsonObject;
             if (obj == null) return false;
             obj["Disabled"] = disabled;
             WriteJsonAtomic(manifestPath, obj.ToJsonString(WriteOptions));
@@ -793,7 +906,7 @@ public static class AfkModeService
                 var manifestPath = Path.Combine(dir, baseName + ".json");
                 if (File.Exists(manifestPath))
                 {
-                    var node = JsonNode.Parse(SubDataReader.ReadAllTextShared(manifestPath))?.AsObject();
+                    var node = JsonNode.Parse(SubDataReader.ReadAllTextShared(manifestPath)) as JsonObject;
                     var internalName = node?["InternalName"]?.GetValue<string>();
                     if (!string.IsNullOrWhiteSpace(internalName))
                         return internalName;
